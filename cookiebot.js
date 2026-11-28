@@ -7,16 +7,45 @@ const G=Game, defaults={click:true,golden:true,build:true,upgrade:true,lumps:tru
 let c={...defaults,ascend:true,prestige:true,reincarnate:true,dragon:true,santa:true,season:true,garden:true,harvest:true,stock:true,pantheon:true,level:true,comboGod:false,spell:true,rate:50,levelReserve:0,heaven:1};
 let running=true, timers=[], logs=[], stats={clicks:0,purchases:0,shimmers:0,golden:0}, lastAsc=0;
 // BEGIN MANUAL PURE
-function manualLumpPlan(balance,allowed,existing,now){
- if(!allowed||existing||!Number.isSafeInteger(balance)||balance<0||balance>Number.MAX_SAFE_INTEGER-10||!Number.isSafeInteger(now)||now<=0)return null;
- return {t:now,before:balance,after:balance+10,amount:10,applied:false,assisted:true,history:[]};
+function manualValidGrant(g){
+ return !!g&&[3,10].includes(g.amount)&&Number.isSafeInteger(g.t)&&g.t>0&&Number.isSafeInteger(g.before)&&g.before>=0&&Number.isSafeInteger(g.after)&&g.after===g.before+g.amount&&typeof g.applied==='boolean';
+}
+function manualNormalize(p){
+ if(!p||p.assisted!==true||!manualValidGrant(p)||!Array.isArray(p.history))return null;
+ if(!Object.hasOwn(p,'grants'))return {...p,grants:[{t:p.t,before:p.before,after:p.after,amount:p.amount,applied:p.applied}],grantCount:p.applied?1:0,grantTotal:p.applied?p.amount:0,grimoireStatus:0};
+ if(!Array.isArray(p.grants)||p.grants.length<1||p.grants.length>100||!p.grants.every(manualValidGrant)||p.grants.slice(0,-1).some(g=>!g.applied)||!Number.isSafeInteger(p.grantCount)||p.grantCount<0||!Number.isSafeInteger(p.grantTotal)||p.grantTotal<0||![0,1,2,3,4].includes(p.grimoireStatus))return null;
+ const confirmed=p.grants.filter(g=>g.applied);
+ if(p.grantCount<confirmed.length||p.grantTotal<confirmed.reduce((n,g)=>n+g.amount,0))return null;
+ return p;
+}
+function manualLumpPlan(balance,allowed,existing,now,amount=10){
+ if(!allowed||![3,10].includes(amount)||!Number.isSafeInteger(balance)||balance<0||balance>Number.MAX_SAFE_INTEGER-amount||!Number.isSafeInteger(now)||now<=0)return null;
+ if(existing&&(!existing.applied||!existing.grants?.at(-1)?.applied||!Number.isSafeInteger(existing.grantCount+1)||!Number.isSafeInteger(existing.grantTotal+amount)))return null;
+ if(amount===3&&existing&&existing.grimoireStatus!==0)return null;
+ return {t:now,before:balance,after:balance+amount,amount,applied:false};
+}
+function manualPrepare(existing,grant){
+ const base=existing||{...grant,assisted:true,history:[],grants:[],grantCount:0,grantTotal:0,grimoireStatus:0};
+ return {...base,grants:[...base.grants,{...grant}].slice(-100),grimoireStatus:grant.amount===3?1:base.grimoireStatus};
+}
+function manualConfirm(state,balance){
+ const g=state.grants.at(-1);if(g.applied||balance!==g.after)return false;
+ g.applied=true;if(state.grantCount===0)state.applied=true;
+ state.grantCount++;state.grantTotal+=g.amount;if(g.amount===3)state.grimoireStatus=2;
+ return true;
 }
 // END MANUAL PURE
 const manualKey='cb-manual-intervention-v1';
 let manualState=null,manualStorageOK=true;
-try{const raw=localStorage.getItem(manualKey);if(raw){const p=JSON.parse(raw);if(p?.assisted===true&&p.amount===10&&Number.isSafeInteger(p.t)&&Array.isArray(p.history)){manualState=p;}else manualStorageOK=false;}}catch{manualStorageOK=false;}
+try{const raw=localStorage.getItem(manualKey);if(raw){const p=JSON.parse(raw);manualState=manualNormalize(p);if(!manualState)manualStorageOK=false;}}catch{manualStorageOK=false;}
 function manualAssisted(){return !!manualState?.assisted;}
 function manualSave(){localStorage.setItem(manualKey,JSON.stringify(manualState));}
+function manualPending(){return !!manualState&&!manualState.grants.at(-1)?.applied;}
+function manualGrimoireActive(){return manualState?.grimoireStatus===2;}
+function manualAbortAnalysis(){
+ dqnAbort();reviewClock=Date.now();obsClock=Date.now();ascClock=Date.now();
+ if(ascMem.pending?.started)finishRecovery(ascMem.pending,false);
+}
 
 // BEGIN OBSERVATORIO PURE
 function obsForecast(cash,rate,target){if(![cash,rate,target].every(Number.isFinite)||cash<0||target<0)return null;if(cash>=target)return 0;return rate>0?(target-cash)/rate:null;}
@@ -432,7 +461,7 @@ loop('Logros',7000,()=>{
  for(const b of G.ObjectsById){for(const a of Object.values(b.tieredAchievs||{})){if(!a||a.won||a.tier==null)continue;const n=G.Tiers?.[a.tier]?.achievUnlock;if(!Number.isFinite(n)||n<=b.amount||n-b.amount>10)continue;const cost=bulkCost(b,n-b.amount);if(cost<=budget()*activePolicy().achievement)candidates.push({b,n,cost});}}
  candidates.sort((a,b)=>a.cost-b.cost);const next=candidates[0];
  if(next&&!clickCombo()){achievementTarget=next.b.name+' '+next.n;setFocus('Logros','objetivo asequible: '+achievementTarget);focusUntil=Date.now()+2500;const old=next.b.amount;next.b.buy(next.n-next.b.amount);if(next.b.amount>old)decision('Compra para logro: '+achievementTarget+' (+'+(next.b.amount-old)+')');}else achievementTarget='Producción, compras y eventos';
- const priority=['Farm','Wizard tower','Temple','Bank'];for(const name of priority){const b=G.Objects[name];if(c.level&&b?.amount>0&&b.level<1&&G.lumps>=1){b.levelUp();break;}}
+ const priority=['Farm','Wizard tower','Temple','Bank'];for(const name of priority){const b=G.Objects[name];if(!manualGrimoireActive()&&c.level&&b?.amount>0&&b.level<1&&G.lumps>=1){b.levelUp();break;}}
 });
 
 // 9.5 Shadow achievement module: observe real state, use native actions, never grant achievements.
@@ -462,7 +491,7 @@ function shadowWatch(){if(blocked())return;for(const a of allAchievements())if(a
 loop('Logros turbios 9.5',250,shadowWatch);
 
 // Resource priorities and actual completion inventory.
-loop('Terrones 7',15000,()=>{if(towerGoalActive()||blocked()||clickCombo()||G.lumps<1)return;const names=['Farm','Wizard tower','Temple','Bank'];let b=names.map(n=>G.Objects[n]).find(x=>x?.amount>0&&x.level<1);if(!b&&G.Objects.Farm?.amount>0&&G.Objects.Farm.level<9)b=G.Objects.Farm;if(!b&&G.lumps>100)b=G.ObjectsById.filter(x=>x.amount>0&&x.level<10).sort((a,b)=>a.level-b.level)[0];if(b&&G.lumps>=b.level+1){const old=b.level;b.levelUp();if(b.level>old)decision('Terrones: '+b.name+' nivel '+b.level);}});
+loop('Terrones 7',15000,()=>{if(manualGrimoireActive()||towerGoalActive()||blocked()||clickCombo()||G.lumps<1)return;const names=['Farm','Wizard tower','Temple','Bank'];let b=names.map(n=>G.Objects[n]).find(x=>x?.amount>0&&x.level<1);if(!b&&G.Objects.Farm?.amount>0&&G.Objects.Farm.level<9)b=G.Objects.Farm;if(!b&&G.lumps>100)b=G.ObjectsById.filter(x=>x.amount>0&&x.level<10).sort((a,b)=>a.level-b.level)[0];if(b&&G.lumps>=b.level+1){const old=b.level;b.levelUp();if(b.level>old)decision('Terrones: '+b.name+' nivel '+b.level);}});
 let catalog={total:0,won:0,shadow:0,shadowWon:0};
 loop('Catálogo',5000,()=>{const a=allAchievements();catalog={total:a.length,won:a.filter(x=>x.won).length,shadow:a.filter(x=>x.pool==='shadow').length,shadowWon:a.filter(x=>x.pool==='shadow'&&x.won).length};});
 loop('Informe diario',60000,()=>{const key='cb7-daily';let days={};try{days=JSON.parse(localStorage.getItem(key)||'{}');}catch{}const day=new Date().toLocaleDateString('sv-SE');days[day]={t:Date.now(),cps:G.cookiesPs,prestige:G.prestige,achievements:catalog.won};const entries=Object.entries(days).slice(-60);localStorage.setItem(key,JSON.stringify(Object.fromEntries(entries)));});
@@ -667,7 +696,7 @@ loop('Revisión estratégica 9',1000,()=>{const now=Date.now(),dt=now-reviewCloc
 loop('Memoria revisión',60000,saveReview);
 
 loop('Guardado',60000,()=>{rngSave();if(c.save)G.WriteSave();});
-const host=document.createElement('div');document.body.append(host);const root=host.attachShadow({mode:'open'});root.innerHTML=`<style>:host{position:fixed;right:16px;top:65px;z-index:2147483647;font:13px system-ui;color:#e8e7f2}*{box-sizing:border-box}main{width:min(365px,90vw);background:#171923;border:1px solid #36384b;border-radius:16px;box-shadow:0 16px 60px #0009;overflow:hidden}header{padding:16px;background:#222438;display:flex;align-items:center;gap:8px}strong{font-size:17px;flex:1}button{background:#34354c;color:#eee;border:0;border-radius:8px;padding:8px;cursor:pointer}button:hover{background:#51536d}section{max-height:65vh;overflow:auto;padding:12px}details{background:#202230;border-radius:10px;margin:8px 0;padding:10px}summary{cursor:pointer;font-weight:650;color:#c4b5fd}label{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:10px 0}input[type=checkbox]{appearance:none;width:34px;height:19px;border-radius:20px;background:#505166;position:relative;cursor:pointer}input[type=checkbox]:checked{background:#55b995}input[type=checkbox]:before{content:'';position:absolute;width:13px;height:13px;top:3px;left:3px;background:white;border-radius:50%}input:checked:before{left:18px}input[type=range]{width:115px;accent-color:#a78bfa}select{background:#34354c;color:white;border:0;padding:5px;border-radius:5px}small{color:#a5a8ba}#stats{padding:10px;background:#292b3d;border-radius:9px;line-height:1.7}footer{padding:10px;display:flex;gap:8px}pre{white-space:pre-wrap;font:11px monospace;color:#a5a8ba}</style><main><header><strong>🍪 CookieBot 11.0.1 · Objetivo temporal</strong><button id="pause">Pausar</button><button id="fold">−</button></header><section id="body"><div id="stats"></div><div id="controls"></div><details id="aiDetails"><summary>🧠 Aprendizaje de la IA</summary><div id="aiStatus" style="margin:10px 0;line-height:1.6"></div><label>Etapa <select id="aiFilter"><option value="auto">Actual</option><option>Inicio</option><option>Desarrollo</option><option>Avanzada</option><option>Endgame</option></select></label><div id="aiScores"></div><details open><summary>Evolución y RNG</summary><pre id="evoStats" style="max-height:260px;overflow:auto"></pre></details><div id="aiGraph" style="margin:10px 0"></div><small>Recompensa de cada evaluación (no es un porcentaje de inteligencia).</small><pre id="aiHistory" style="max-height:160px;overflow:auto"></pre><button id="aiExport">Exportar aprendizaje</button></details><details id="reviewDetails"><summary>Autoactualización estratégica</summary><pre id="reviewStatus"></pre><pre id="reviewLog" style="max-height:180px;overflow:auto"></pre><button id="reviewExport">Exportar revisión</button></details><div id="decisionBox" style="margin:10px 0;padding:10px;background:#242638;border-radius:9px;border-left:3px solid #a78bfa"><strong style="font-size:13px">Última decisión</strong><p id="latest" style="margin:6px 0;line-height:1.5"></p><details open><summary>Historial importante</summary><pre id="decisions" style="max-height:190px;overflow:auto"></pre></details></div><details id="cbTechnical"><summary>Registro técnico</summary><pre id="logs"></pre></details></section><footer><button id="reset">Detener bot</button><button id="close">Cerrar bot</button></footer></main>`;
+const host=document.createElement('div');document.body.append(host);const root=host.attachShadow({mode:'open'});root.innerHTML=`<style>:host{position:fixed;right:16px;top:65px;z-index:2147483647;font:13px system-ui;color:#e8e7f2}*{box-sizing:border-box}main{width:min(365px,90vw);background:#171923;border:1px solid #36384b;border-radius:16px;box-shadow:0 16px 60px #0009;overflow:hidden}header{padding:16px;background:#222438;display:flex;align-items:center;gap:8px}strong{font-size:17px;flex:1}button{background:#34354c;color:#eee;border:0;border-radius:8px;padding:8px;cursor:pointer}button:hover{background:#51536d}section{max-height:65vh;overflow:auto;padding:12px}details{background:#202230;border-radius:10px;margin:8px 0;padding:10px}summary{cursor:pointer;font-weight:650;color:#c4b5fd}label{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:10px 0}input[type=checkbox]{appearance:none;width:34px;height:19px;border-radius:20px;background:#505166;position:relative;cursor:pointer}input[type=checkbox]:checked{background:#55b995}input[type=checkbox]:before{content:'';position:absolute;width:13px;height:13px;top:3px;left:3px;background:white;border-radius:50%}input:checked:before{left:18px}input[type=range]{width:115px;accent-color:#a78bfa}select{background:#34354c;color:white;border:0;padding:5px;border-radius:5px}small{color:#a5a8ba}#stats{padding:10px;background:#292b3d;border-radius:9px;line-height:1.7}footer{padding:10px;display:flex;gap:8px}pre{white-space:pre-wrap;font:11px monospace;color:#a5a8ba}</style><main><header><strong>🍪 CookieBot 11.0.2 · Aportaciones manuales</strong><button id="pause">Pausar</button><button id="fold">−</button></header><section id="body"><div id="stats"></div><div id="controls"></div><details id="aiDetails"><summary>🧠 Aprendizaje de la IA</summary><div id="aiStatus" style="margin:10px 0;line-height:1.6"></div><label>Etapa <select id="aiFilter"><option value="auto">Actual</option><option>Inicio</option><option>Desarrollo</option><option>Avanzada</option><option>Endgame</option></select></label><div id="aiScores"></div><details open><summary>Evolución y RNG</summary><pre id="evoStats" style="max-height:260px;overflow:auto"></pre></details><div id="aiGraph" style="margin:10px 0"></div><small>Recompensa de cada evaluación (no es un porcentaje de inteligencia).</small><pre id="aiHistory" style="max-height:160px;overflow:auto"></pre><button id="aiExport">Exportar aprendizaje</button></details><details id="reviewDetails"><summary>Autoactualización estratégica</summary><pre id="reviewStatus"></pre><pre id="reviewLog" style="max-height:180px;overflow:auto"></pre><button id="reviewExport">Exportar revisión</button></details><div id="decisionBox" style="margin:10px 0;padding:10px;background:#242638;border-radius:9px;border-left:3px solid #a78bfa"><strong style="font-size:13px">Última decisión</strong><p id="latest" style="margin:6px 0;line-height:1.5"></p><details open><summary>Historial importante</summary><pre id="decisions" style="max-height:190px;overflow:auto"></pre></details></div><details id="cbTechnical"><summary>Registro técnico</summary><pre id="logs"></pre></details></section><footer><button id="reset">Detener bot</button><button id="close">Cerrar bot</button></footer></main>`;
 const $=id=>root.getElementById(id);const groups=[['Estrategia adaptativa',[['autoStrategy','Adaptar estrategia automáticamente'],['smartBank','Reserva dinámica para Lucky'],['firstPrestige','Primer prestigio objetivo',1,1000],['relativePrestige','Aumento de prestigio objetivo %',1,100],['maxFail','Riesgo máximo de fallo %',0,100],['horizon','Horizonte (min)',5,180],['combo','Priorizar combos de magia'],['comboMin','Multiplicador CPS mínimo',2,30],['comboSeconds','Segundos restantes mínimos',3,30],['comboBoost','Clics rápidos durante combos'],['comboGod','Godzamok: vender edificios'],['comboSell','Máximo edificios vendidos',1,100],['comboLoss','Pérdida CPS estimada máxima %',1,5],['adaptive','Prestigio relativo y duración mínima'],['ascMinutes','Duración mínima run (min)',5,720]]],['Producción',[['click','Clic automático'],['rate','Clics / segundo',1,50],['golden','Doradas y renos'],['build','Edificios'],['upgrade','Mejoras'],['reserve','Reserva de galletas %',0,90]]],['Recursos',[['lumps','Terrones maduros'],['wrinklers','Wrinklers normales'],['wrinkle','Espera equivalente (min)',1,120],['level','Subir edificios de nivel'],['levelReserve','Reserva de terrones',0,100]]],['Prestigio',[['ascend','Ascender automáticamente'],['heaven','Prestigio mínimo',1,10000],['prestige','Comprar mejoras celestiales'],['reincarnate','Reencarnar automáticamente']]],['Eventos',[['santa','Mejorar Santa'],['dragon','Dragón (niveles iniciales)'],['season','Cambiar temporada'],['seasonName','Temporada',['christmas','halloween','valentines','easter','fools']]]],['Jardín',[['garden','Plantar semilla elegida'],['harvest','Cosechar plantas maduras'],['plant','ID de semilla',0,33],['soil','ID de suelo',0,4]]],['Mercado',[['stock','Comprar barato / vender caro'],['stockLow','Precio de compra',1,50],['stockHigh','Precio de venta',51,200]]],['Magia y panteón',[['spell','Hechizo Hand of Fate'],['magic','Magia mínima %',20,100],['pantheon','Colocar dios'],['god','ID de dios',0,10],['slot','Ranura (0–2)',0,2]]],['Sistema',[['save','Guardado automático']]]];
 $('controls').textContent='Piloto automático: todas las decisiones se toman sin configuración manual.';
 function renderAI(){
@@ -704,7 +733,7 @@ loop('Panel logros turbios',2000,renderShadow);renderShadow();$('cbShadowCopy').
 
 
 const obsPanel=document.createElement('details');obsPanel.id='cbObservatory';
-obsPanel.innerHTML='<summary>📊 Observatorio · 9.7</summary><p>Predicción a producción constante, sin compras ni azar.</p><label>Objetivo de galletas en banco <input id="cbObsTarget" type="number" min="1" step="any" style="width:115px" placeholder="Automático"></label><pre id="cbObsForecast"></pre><div id="cbObsGraph"></div><details><summary>Simulación de políticas</summary><button id="cbObsSim">Comparar estrategias</button><pre id="cbObsSimText"></pre><small>Modelo aproximado de edificios; no ejecuta compras. No incluye mejoras, logros ni eventos aleatorios.</small></details><details><summary>Pruebas A/B reales</summary><label>Comparaciones por pares <input id="cbObsAB" type="checkbox"></label><pre id="cbObsABText"></pre><small>Orden aleatorio, misma etapa, dos ventanas consecutivas. Las diferencias no prueban causalidad.</small></details><details><summary>Autodiagnóstico por módulo</summary><pre id="cbObsHealth"></pre><small>Tras tres fallos consecutivos, pausa solo el módulo; prueba de recuperación automática con espera creciente.</small></details><details><summary>Novedades de la versión</summary><p>9.7: previsiones, gráfico de CPS base, comparación simulada, pares A/B, detección de estancamiento, aislamiento temporal de errores y mascota reactiva. El gestor 10.0 sigue requiriendo instalación autorizada.</p><p>11.0.1: ahorro temporal para la primera torre de magos; reanudación automática y evaluación DQN separada.</p><p>11.0: DQN local, replay de experiencias y memorias independientes natural/asistida.</p><p>10.3: panel por pestañas, indicadores en vivo y acceso rápido a conexión y actualizaciones.</p><p>10.2.3: reserva por fase y compras pequeñas sin bloquear la producción.</p><p>10.2.2: corrige la consulta de capacidad de bolsa y registra motivos de espera.</p><p>10.2.1: Panteón con interfaz y consumo nativo de intercambios.</p><p>10.2: jardín con reserva de plantación, bolsa prudente, panteón adaptable y grimorio coordinado.</p><p>10.1.2: registro local de diez terrones de prueba y separación del aprendizaje asistido.</p><p>10.1.1: conectar y desconectar Live Sync y Remote Control con un botón.</p><p>10.1: órdenes de juego estructuradas y autorizadas, sin ejecución remota de código.</p><p>10.0: sincronización voluntaria de estadísticas a un repositorio privado mediante puente local.</p><p>9.7.3: acceso a una conversación de ChatGPT mediante ventana independiente.</p><p>9.7.2: imagen realista generada integrada en la mascota.</p><p>9.7.1: mascota con textura, mensajes por logro normal o turbio y botón de prueba.</p><p>9.6.1: compatibilidad del catálogo de mejoras con listas y objetos.</p><button id="cbObsExport">Exportar observatorio</button></details>';
+obsPanel.innerHTML='<summary>📊 Observatorio · 9.7</summary><p>Predicción a producción constante, sin compras ni azar.</p><label>Objetivo de galletas en banco <input id="cbObsTarget" type="number" min="1" step="any" style="width:115px" placeholder="Automático"></label><pre id="cbObsForecast"></pre><div id="cbObsGraph"></div><details><summary>Simulación de políticas</summary><button id="cbObsSim">Comparar estrategias</button><pre id="cbObsSimText"></pre><small>Modelo aproximado de edificios; no ejecuta compras. No incluye mejoras, logros ni eventos aleatorios.</small></details><details><summary>Pruebas A/B reales</summary><label>Comparaciones por pares <input id="cbObsAB" type="checkbox"></label><pre id="cbObsABText"></pre><small>Orden aleatorio, misma etapa, dos ventanas consecutivas. Las diferencias no prueban causalidad.</small></details><details><summary>Autodiagnóstico por módulo</summary><pre id="cbObsHealth"></pre><small>Tras tres fallos consecutivos, pausa solo el módulo; prueba de recuperación automática con espera creciente.</small></details><details><summary>Novedades de la versión</summary><p>9.7: previsiones, gráfico de CPS base, comparación simulada, pares A/B, detección de estancamiento, aislamiento temporal de errores y mascota reactiva. El gestor 10.0 sigue requiriendo instalación autorizada.</p><p>11.0.2: aportaciones manuales repetibles y objetivo de grimorio nivel 2, con registro separado.</p><p>11.0.1: ahorro temporal para la primera torre de magos; reanudación automática y evaluación DQN separada.</p><p>11.0: DQN local, replay de experiencias y memorias independientes natural/asistida.</p><p>10.3: panel por pestañas, indicadores en vivo y acceso rápido a conexión y actualizaciones.</p><p>10.2.3: reserva por fase y compras pequeñas sin bloquear la producción.</p><p>10.2.2: corrige la consulta de capacidad de bolsa y registra motivos de espera.</p><p>10.2.1: Panteón con interfaz y consumo nativo de intercambios.</p><p>10.2: jardín con reserva de plantación, bolsa prudente, panteón adaptable y grimorio coordinado.</p><p>10.1.2: registro local de diez terrones de prueba y separación del aprendizaje asistido.</p><p>10.1.1: conectar y desconectar Live Sync y Remote Control con un botón.</p><p>10.1: órdenes de juego estructuradas y autorizadas, sin ejecución remota de código.</p><p>10.0: sincronización voluntaria de estadísticas a un repositorio privado mediante puente local.</p><p>9.7.3: acceso a una conversación de ChatGPT mediante ventana independiente.</p><p>9.7.2: imagen realista generada integrada en la mascota.</p><p>9.7.1: mascota con textura, mensajes por logro normal o turbio y botón de prueba.</p><p>9.6.1: compatibilidad del catálogo de mejoras con listas y objetos.</p><button id="cbObsExport">Exportar observatorio</button></details>';
 $('body').prepend(obsPanel);
 $('cbObsTarget').value=obs.target>0?obs.target:'';
 $('cbObsTarget').onchange=e=>{const n=Number(e.target.value);obs.target=Number.isFinite(n)&&n>0?n:0;obsSave();};
@@ -867,36 +896,57 @@ timers.push(setInterval(quickRender,1000));
 quickRender();
 
 const manualPanel=document.createElement('details');manualPanel.id='cbManualIntervention';
-manualPanel.innerHTML='<summary>Intervención manual · terrones de prueba</summary><p>Añade 10 terrones al saldo una sola vez en este navegador, por decisión del jugador. No aumenta el contador de terrones recolectados. Desde entonces los resultados quedan marcados como asistidos y las puntuaciones limpias de la IA no se actualizan con ellos. Los datos asistidos se registran por separado; las compras y ascensiones siguen funcionando.</p><label><input type="checkbox" id="cbManualConsent"> Confirmo que es una aportación artificial de prueba y no una recolección natural.</label><button type="button" id="cbManualAdd" disabled>Añadir 10 terrones manualmente</button><pre id="cbManualStatus" aria-live="polite"></pre>';
+manualPanel.innerHTML='<summary>Intervención manual · terrones de prueba</summary><p>Cada pulsación confirmada añade 10 terrones artificiales. Se registra por separado, no cuenta como recolección natural y se descarta la ventana de aprendizaje en curso. La autorización se conserva solo mientras este panel siga cargado.</p><label><input type="checkbox" id="cbManualConsent"> Autorizo aportaciones manuales de prueba durante esta sesión.</label><button type="button" id="cbManualAdd" disabled>+10 terrones</button> <button type="button" id="cbGrimoireAdd" disabled>+3 para grimorio nivel 2</button><pre id="cbManualStatus" aria-live="polite"></pre><pre id="cbGrimoireStatus" aria-live="polite"></pre><button type="button" id="cbGrimoireCancel" hidden>Cancelar reserva del grimorio</button>';
 $('body').append(manualPanel);
-const manualConsent=manualPanel.querySelector('#cbManualConsent'),manualAdd=manualPanel.querySelector('#cbManualAdd'),manualStatus=manualPanel.querySelector('#cbManualStatus');
+const manualConsent=$('cbManualConsent'),manualAdd=$('cbManualAdd'),manualStatus=$('cbManualStatus'),grimoireAdd=$('cbGrimoireAdd'),grimoireStatus=$('cbGrimoireStatus'),grimoireCancel=$('cbGrimoireCancel');
 function manualRender(){
- manualAdd.disabled=!manualStorageOK||manualAssisted()||!manualConsent.checked;
- if(!manualStorageOK)manualStatus.textContent='Registro local no disponible: no se permite añadir terrones.';
- else if(manualAssisted())manualStatus.textContent=(manualState.applied?'Aportación registrada: +10 terrones artificiales.':'Intervención registrada, resultado no confirmado. No repetir.')+'\nPartida asistida · '+new Date(manualState.t).toLocaleString()+'\nEvaluaciones asistidas separadas: '+manualState.history.length;
- else manualStatus.textContent='No se ha registrado ninguna aportación con esta función.';
+ const locked=!manualStorageOK||manualPending()||!manualConsent.checked;
+ manualAdd.disabled=locked;
+ const tower=G.Objects['Wizard tower'],goal=manualState?.grimoireStatus||0;
+ grimoireAdd.disabled=locked||goal!==0||!tower||tower.level>=2;
+ grimoireCancel.hidden=!manualGrimoireActive();
+ if(!manualStorageOK)manualStatus.textContent='Registro local no disponible. Aportaciones bloqueadas.';
+ else if(manualPending())manualStatus.textContent='Última aportación pendiente de confirmar. No se permite repetir.';
+ else if(manualAssisted())manualStatus.textContent='Partida asistida · '+manualState.grantTotal+' terrones artificiales registrados en '+manualState.grantCount+' aportaciones.\nEvaluaciones antiguas conservadas: '+manualState.history.length;
+ else manualStatus.textContent='Sin aportaciones manuales registradas.';
+ grimoireStatus.textContent=goal===2?'Reserva para grimorio: '+(tower?.amount>0?'nivel '+tower.level+'/2':'esperando la primera torre')+' · saldo '+G.lumps:goal===3?'Objetivo grimorio nivel 2 completado.':goal===4?'Reserva cancelada.':goal===1?'Aportación de grimorio pendiente de confirmar.':'Prueba adicional opcional: 3 terrones (1 + 2 para llegar del nivel 0 al 2).';
 }
-manualConsent.addEventListener('change',manualRender);
-manualAdd.addEventListener('click',()=>{
- if(!manualConsent.checked||!manualStorageOK||manualState)return;
- const plan=manualLumpPlan(G.lumps,typeof G.canLumps==='function'&&G.canLumps()&&!blocked()&&!shadowChallenge(),manualState,Date.now());
- if(!plan){manualStatus.textContent='Terrones no disponibles o partida protegida.';return;}
- backup('Antes de aportación manual de terrones');
- manualState=plan;dqnAbort();
- try{manualSave();}catch{manualState=null;manualStorageOK=false;manualRender();return;}
- aiTrial=null;obsAbort();reviewClock=Date.now();obsClock=Date.now();ascClock=Date.now();
- // Solo saldo de la moneda de prueba: no se invoca la recolección ni se cambia el total histórico.
- G.lumps=plan.after;G.recalculateGains=1;manualState.applied=G.lumps===plan.after;
+function manualGrant(amount){
+ if(!manualConsent.checked||!manualStorageOK||manualPending())return;
+ const tower=G.Objects['Wizard tower'];
+ if(amount===3&&(!tower||tower.level>=2))return;
+ const plan=manualLumpPlan(G.lumps,typeof G.canLumps==='function'&&G.canLumps()&&!blocked()&&!shadowChallenge()&&!clickCombo(),manualState,Date.now(),amount);
+ if(!plan){manualStatus.textContent='Aportación no disponible en el estado actual.';return;}
+ backup('Antes de aportación manual de terrones');manualAbortAnalysis();
+ const prior=manualState;manualState=manualPrepare(prior,plan);
+ try{manualSave();}catch{manualState=prior;manualStorageOK=false;manualRender();return;}
+ // Solo moneda ficticia de prueba: no se invoca recolección ni se cambia lumpsTotal.
+ try{
+  G.lumps=plan.after;G.recalculateGains=1;manualConfirm(manualState,G.lumps);
+ }catch(e){window.CBDiagnostics?.record('Aportación manual',e);}
  try{manualSave();}catch{manualStorageOK=false;}
  try{G.WriteSave();}catch{}
- manualConsent.checked=false;manualRender();decision('Intervención del jugador: +10 terrones de prueba · partida asistida');
+ manualAbortAnalysis();manualRender();
+ decision('Intervención del jugador: +'+amount+' terrones de prueba · '+(manualState.grants.at(-1).applied?'confirmada':'no confirmada'));
+}
+manualConsent.addEventListener('change',manualRender);
+manualAdd.addEventListener('click',()=>manualGrant(10));
+grimoireAdd.addEventListener('click',()=>manualGrant(3));
+grimoireCancel.onclick=()=>{if(manualGrimoireActive()){manualState.grimoireStatus=4;try{manualSave();}catch{manualStorageOK=false;}manualRender();}};
+loop('Objetivo grimorio 11.0.2',1000,()=>{
+ if(!manualStorageOK||!manualGrimoireActive()||manualPending()||blocked()||shadowChallenge()||clickCombo()||towerGoalActive())return;
+ const b=G.Objects['Wizard tower'];if(!b||b.amount<1)return;
+ if(b.level>=2){manualState.grimoireStatus=3;try{manualSave();}catch{manualStorageOK=false;}manualRender();return;}
+ if(!Number.isInteger(b.level)||b.level<0||G.lumps<b.level+1||typeof b.levelUp!=='function')return;
+ const before=b.level;manualAbortAnalysis();b.levelUp();manualAbortAnalysis();
+ if(b.level>before){decision('Objetivo manual: grimorio nivel '+b.level);if(b.level>=2)manualState.grimoireStatus=3;try{manualSave();G.WriteSave();}catch{manualStorageOK=false;}manualRender();}
 });
 manualRender();timers.push(setInterval(manualRender,3000));
 function liveSnapshot(){
  const state=liveGame(G),config=liveFields(c,Object.keys(defaults).join(' '));
  const stages=Object.fromEntries(['Inicio','Desarrollo','Avanzada','Endgame'].filter(k=>evo.stages[k]).map(k=>[k,{...liveFields(evo.stages[k],'generation next'),rows:evo.stages[k].rows.map(livePolicy)}]));
  const histories=(a,keys,n)=>liveRows(Array.isArray(a)?a.slice(-n):[],keys,n);
- return {schema:1,version:'10.1',capturedAt:new Date().toISOString(),...state,bot:{running,stage,config,towerGoal:towerGoalSnapshot(),dqn:{...dqnStatus()},minigames:{gardenReserve,gardenActive:c.garden,marketActive:c.stock,marketStatus,marketChecks,marketBuys,marketSells,marketReserve,marketFree,marketRaw,marketReserveSeconds,marketFraction,spellActive:c.spell,pantheonActive:c.pantheon,pantheonStatus,pantheonVisualRepairs,pantheonNativeSwaps},manual:{assisted:manualAssisted(),...liveFields(manualState,'t before after amount applied'),evaluations:manualState?.history.length||0,history:liveRows(manualState?.history||[],'t cps reward id achievements assisted',100)},remote:{enabled:!!rcSession&&rcEnable.checked,session:rcSession,last:rcLast},stats:liveFields(stats,'clicks purchases shimmers golden'),policy:livePolicy(activePolicy()),stages,
+ return {schema:1,version:'10.1',capturedAt:new Date().toISOString(),...state,bot:{running,stage,config,towerGoal:towerGoalSnapshot(),dqn:{...dqnStatus()},minigames:{gardenReserve,gardenActive:c.garden,marketActive:c.stock,marketStatus,marketChecks,marketBuys,marketSells,marketReserve,marketFree,marketRaw,marketReserveSeconds,marketFraction,spellActive:c.spell,pantheonActive:c.pantheon,pantheonStatus,pantheonVisualRepairs,pantheonNativeSwaps},manual:{assisted:manualAssisted(),...liveFields(manualState,'t before after amount applied grantCount grantTotal grimoireStatus'),grants:liveRows(manualState?.grants?.slice(-30)||[],'t before after amount applied',30),evaluations:manualState?.history.length||0,history:liveRows(manualState?.history||[],'t cps reward id achievements assisted',100)},remote:{enabled:!!rcSession&&rcEnable.checked,session:rcSession,last:rcLast},stats:liveFields(stats,'clicks purchases shimmers golden'),policy:livePolicy(activePolicy()),stages,
    trial:liveFields(aiTrial,'t earned cps resets prestige won'),history:histories(aiHistory,'t reward policy id cps earned achievements prestige resets',250),
    review:liveFields(review,'version cycles simulations accepted rejected reverted elapsed turn'),champions:liveFields(review.champions,'Inicio Desarrollo Avanzada Endgame'),
    observatory:{...liveFields(obs,'active target ab completed'),samples:histories(obs.samples,'t active cps earned resets prestige won',120),pairs:histories(obs.pairs,'t a b aReward bReward difference',100),stalls:histories(obs.stalls,'t cps',100),simulation:histories(obsSimulation,'id score',30)},
