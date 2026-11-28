@@ -34,11 +34,31 @@ function manualConfirm(state,balance){
  state.grantCount++;state.grantTotal+=g.amount;
  return true;
 }
+function manualCookieAmount(input){
+ const m=String(input).trim().toLowerCase().match(/^(\d+(?:[.,]\d+)?|[.,]\d+)\s*(k|m|b|t|qa|qi|sx|sp|oc|no|dc)?$/);
+ if(!m)return null;
+ const scale={k:1e3,m:1e6,b:1e9,t:1e12,qa:1e15,qi:1e18,sx:1e21,sp:1e24,oc:1e27,no:1e30,dc:1e33};
+ const n=Number(m[1].replace(',','.'))*(scale[m[2]]||1);
+ return Number.isFinite(n)&&n>=1&&n<=1e100?Math.floor(n):null;
+}
+function manualCookiePlan(balance,input,allowed,now){
+ const amount=manualCookieAmount(input),after=balance+amount;
+ if(!allowed||amount===null||!Number.isFinite(balance)||balance<0||!Number.isFinite(after)||after<=balance||!Number.isSafeInteger(now)||now<=0)return null;
+ return {t:now,before:balance,after,amount,applied:false};
+}
+function manualCookieValid(s){
+ return !!s&&s.assisted===true&&Number.isSafeInteger(s.count)&&s.count>=0&&Number.isFinite(s.total)&&s.total>=0&&Array.isArray(s.grants)&&s.grants.length>0&&s.grants.length<=100&&s.grants.every(g=>Number.isSafeInteger(g.t)&&g.t>0&&[g.before,g.after,g.amount].every(Number.isFinite)&&g.before>=0&&g.amount>=1&&g.after===g.before+g.amount&&g.after>g.before&&typeof g.applied==='boolean')&&s.grants.slice(0,-1).every(g=>g.applied)&&Array.isArray(s.history)&&s.history.length<=250;
+}
 // END MANUAL PURE
 const manualKey='cb-manual-intervention-v1';
 let manualState=null,manualStorageOK=true;
 try{const raw=localStorage.getItem(manualKey);if(raw){const p=JSON.parse(raw);manualState=manualNormalize(p);if(!manualState)manualStorageOK=false;}}catch{manualStorageOK=false;}
-function manualAssisted(){return !!manualState?.assisted;}
+const cookieManualKey='cb-manual-cookies-v1';
+let cookieManualState=null,cookieManualOK=true;
+try{const raw=localStorage.getItem(cookieManualKey);if(raw){const v=JSON.parse(raw);if(!manualCookieValid(v))throw Error('Registro de galletas inválido');cookieManualState=v;}}catch{cookieManualOK=false;}
+function cookieManualSave(){localStorage.setItem(cookieManualKey,JSON.stringify(cookieManualState));}
+function cookieManualPending(){return !!cookieManualState&&!cookieManualState.grants.at(-1)?.applied;}
+function manualAssisted(){return !!manualState?.assisted||!!cookieManualState?.assisted||!cookieManualOK;}
 function manualSave(){localStorage.setItem(manualKey,JSON.stringify(manualState));}
 function manualPending(){return !!manualState&&!manualState.grants.at(-1)?.applied;}
 function manualGrimoireActive(){return manualState?.grimoireStatus===2;}
@@ -752,7 +772,7 @@ loop('IA adaptativa',10000,()=>{
  if(now.t-aiTrial.t<120000)return;
  const growth=Math.log(now.cps/aiTrial.cps), achievements=Math.max(0,now.won-aiTrial.won);
  const reward=Math.max(-2,Math.min(2,growth))+0.25*Math.min(8,achievements);
- if(manualAssisted()){manualState.history.push({t:now.t,cps:now.cps,reward,id:activePolicy().id,achievements,assisted:true});manualState.history=manualState.history.slice(-250);try{manualSave();}catch{}aiTrial=now;obsAbort();return;}
+ if(manualAssisted()){const target=manualState||cookieManualState;if(target){target.history.push({t:now.t,cps:now.cps,reward,id:activePolicy().id,achievements,assisted:true});target.history=target.history.slice(-250);try{if(manualState)manualSave();else cookieManualSave();}catch{}}aiTrial=now;obsAbort();return;}
  const rows=aiRows(stage), ep=activePolicy();ep.n++;ep.mean+=(reward-ep.mean)/ep.n;if(evoId<3){const r=rows[evoId];r.n++;r.mean+=(reward-r.mean)/r.n;aiSave();}evo.history.push({t:now.t,stage,id:evoId,name:ep.name,reward,growth,achievements,policy:{h:ep.h,achievement:ep.achievement,wait:ep.wait}});evo.history=evo.history.slice(-2000);reviewObserve(stage,ep,reward);rngSave();
  aiRecord({t:now.t,stage,arm:evoId,name:ep.name,reward,growth,achievements,seconds:(now.t-aiTrial.t)/1000,cps:now.cps});
  decision('IA · '+ep.name+': puntuación '+reward.toFixed(2)+'; logros +'+achievements);obsComplete(stage,ep,reward);
@@ -787,7 +807,7 @@ loop('Revisión estratégica 9',1000,()=>{const now=Date.now(),dt=now-reviewCloc
 loop('Memoria revisión',60000,saveReview);
 
 loop('Guardado',60000,()=>{rngSave();if(c.save)G.WriteSave();});
-const host=document.createElement('div');document.body.append(host);const root=host.attachShadow({mode:'open'});root.innerHTML=`<style>:host{position:fixed;right:16px;top:65px;z-index:2147483647;font:13px system-ui;color:#e8e7f2}*{box-sizing:border-box}main{width:min(365px,90vw);background:#171923;border:1px solid #36384b;border-radius:16px;box-shadow:0 16px 60px #0009;overflow:hidden}header{padding:16px;background:#222438;display:flex;align-items:center;gap:8px}strong{font-size:17px;flex:1}button{background:#34354c;color:#eee;border:0;border-radius:8px;padding:8px;cursor:pointer}button:hover{background:#51536d}section{max-height:65vh;overflow:auto;padding:12px}details{background:#202230;border-radius:10px;margin:8px 0;padding:10px}summary{cursor:pointer;font-weight:650;color:#c4b5fd}label{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:10px 0}input[type=checkbox]{appearance:none;width:34px;height:19px;border-radius:20px;background:#505166;position:relative;cursor:pointer}input[type=checkbox]:checked{background:#55b995}input[type=checkbox]:before{content:'';position:absolute;width:13px;height:13px;top:3px;left:3px;background:white;border-radius:50%}input:checked:before{left:18px}input[type=range]{width:115px;accent-color:#a78bfa}select{background:#34354c;color:white;border:0;padding:5px;border-radius:5px}small{color:#a5a8ba}#stats{padding:10px;background:#292b3d;border-radius:9px;line-height:1.7}footer{padding:10px;display:flex;gap:8px}pre{white-space:pre-wrap;font:11px monospace;color:#a5a8ba}</style><main><header><strong>🍪 CookieBot Ultimate 1.0.1</strong><button id="pause">Pausar</button><button id="fold">−</button></header><section id="body"><div id="stats"></div><div id="controls"></div><details id="aiDetails"><summary>🧠 Aprendizaje de la IA</summary><div id="aiStatus" style="margin:10px 0;line-height:1.6"></div><label>Etapa <select id="aiFilter"><option value="auto">Actual</option><option>Inicio</option><option>Desarrollo</option><option>Avanzada</option><option>Endgame</option></select></label><div id="aiScores"></div><details open><summary>Evolución y RNG</summary><pre id="evoStats" style="max-height:260px;overflow:auto"></pre></details><div id="aiGraph" style="margin:10px 0"></div><small>Recompensa de cada evaluación (no es un porcentaje de inteligencia).</small><pre id="aiHistory" style="max-height:160px;overflow:auto"></pre><button id="aiExport">Exportar aprendizaje</button></details><details id="reviewDetails"><summary>Autoactualización estratégica</summary><pre id="reviewStatus"></pre><pre id="reviewLog" style="max-height:180px;overflow:auto"></pre><button id="reviewExport">Exportar revisión</button></details><div id="decisionBox" style="margin:10px 0;padding:10px;background:#242638;border-radius:9px;border-left:3px solid #a78bfa"><strong style="font-size:13px">Última decisión</strong><p id="latest" style="margin:6px 0;line-height:1.5"></p><details open><summary>Historial importante</summary><pre id="decisions" style="max-height:190px;overflow:auto"></pre></details></div><details id="cbTechnical"><summary>Registro técnico</summary><pre id="logs"></pre></details></section><footer><button id="reset">Detener bot</button><button id="close">Cerrar bot</button></footer></main>`;
+const host=document.createElement('div');document.body.append(host);const root=host.attachShadow({mode:'open'});root.innerHTML=`<style>:host{position:fixed;right:16px;top:65px;z-index:2147483647;font:13px system-ui;color:#e8e7f2}*{box-sizing:border-box}main{width:min(365px,90vw);background:#171923;border:1px solid #36384b;border-radius:16px;box-shadow:0 16px 60px #0009;overflow:hidden}header{padding:16px;background:#222438;display:flex;align-items:center;gap:8px}strong{font-size:17px;flex:1}button{background:#34354c;color:#eee;border:0;border-radius:8px;padding:8px;cursor:pointer}button:hover{background:#51536d}section{max-height:65vh;overflow:auto;padding:12px}details{background:#202230;border-radius:10px;margin:8px 0;padding:10px}summary{cursor:pointer;font-weight:650;color:#c4b5fd}label{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:10px 0}input[type=checkbox]{appearance:none;width:34px;height:19px;border-radius:20px;background:#505166;position:relative;cursor:pointer}input[type=checkbox]:checked{background:#55b995}input[type=checkbox]:before{content:'';position:absolute;width:13px;height:13px;top:3px;left:3px;background:white;border-radius:50%}input:checked:before{left:18px}input[type=range]{width:115px;accent-color:#a78bfa}select{background:#34354c;color:white;border:0;padding:5px;border-radius:5px}small{color:#a5a8ba}#stats{padding:10px;background:#292b3d;border-radius:9px;line-height:1.7}footer{padding:10px;display:flex;gap:8px}pre{white-space:pre-wrap;font:11px monospace;color:#a5a8ba}</style><main><header><strong>🍪 CookieBot Ultimate 1.0.2</strong><button id="pause">Pausar</button><button id="fold">−</button></header><section id="body"><div id="stats"></div><div id="controls"></div><details id="aiDetails"><summary>🧠 Aprendizaje de la IA</summary><div id="aiStatus" style="margin:10px 0;line-height:1.6"></div><label>Etapa <select id="aiFilter"><option value="auto">Actual</option><option>Inicio</option><option>Desarrollo</option><option>Avanzada</option><option>Endgame</option></select></label><div id="aiScores"></div><details open><summary>Evolución y RNG</summary><pre id="evoStats" style="max-height:260px;overflow:auto"></pre></details><div id="aiGraph" style="margin:10px 0"></div><small>Recompensa de cada evaluación (no es un porcentaje de inteligencia).</small><pre id="aiHistory" style="max-height:160px;overflow:auto"></pre><button id="aiExport">Exportar aprendizaje</button></details><details id="reviewDetails"><summary>Autoactualización estratégica</summary><pre id="reviewStatus"></pre><pre id="reviewLog" style="max-height:180px;overflow:auto"></pre><button id="reviewExport">Exportar revisión</button></details><div id="decisionBox" style="margin:10px 0;padding:10px;background:#242638;border-radius:9px;border-left:3px solid #a78bfa"><strong style="font-size:13px">Última decisión</strong><p id="latest" style="margin:6px 0;line-height:1.5"></p><details open><summary>Historial importante</summary><pre id="decisions" style="max-height:190px;overflow:auto"></pre></details></div><details id="cbTechnical"><summary>Registro técnico</summary><pre id="logs"></pre></details></section><footer><button id="reset">Detener bot</button><button id="close">Cerrar bot</button></footer></main>`;
 const $=id=>root.getElementById(id);const groups=[['Estrategia adaptativa',[['autoStrategy','Adaptar estrategia automáticamente'],['smartBank','Reserva dinámica para Lucky'],['firstPrestige','Primer prestigio objetivo',1,1000],['relativePrestige','Aumento de prestigio objetivo %',1,100],['maxFail','Riesgo máximo de fallo %',0,100],['horizon','Horizonte (min)',5,180],['combo','Priorizar combos de magia'],['comboMin','Multiplicador CPS mínimo',2,30],['comboSeconds','Segundos restantes mínimos',3,30],['comboBoost','Clics rápidos durante combos'],['comboGod','Godzamok: vender edificios'],['comboSell','Máximo edificios vendidos',1,100],['comboLoss','Pérdida CPS estimada máxima %',1,5],['adaptive','Prestigio relativo y duración mínima'],['ascMinutes','Duración mínima run (min)',5,720]]],['Producción',[['click','Clic automático'],['rate','Clics / segundo',1,50],['golden','Doradas y renos'],['build','Edificios'],['upgrade','Mejoras'],['reserve','Reserva de galletas %',0,90]]],['Recursos',[['lumps','Terrones maduros'],['wrinklers','Wrinklers normales'],['wrinkle','Espera equivalente (min)',1,120],['level','Subir edificios de nivel'],['levelReserve','Reserva de terrones',0,100]]],['Prestigio',[['ascend','Ascender automáticamente'],['heaven','Prestigio mínimo',1,10000],['prestige','Comprar mejoras celestiales'],['reincarnate','Reencarnar automáticamente']]],['Eventos',[['santa','Mejorar Santa'],['dragon','Dragón (niveles iniciales)'],['season','Cambiar temporada'],['seasonName','Temporada',['christmas','halloween','valentines','easter','fools']]]],['Jardín',[['garden','Plantar semilla elegida'],['harvest','Cosechar plantas maduras'],['plant','ID de semilla',0,33],['soil','ID de suelo',0,4]]],['Mercado',[['stock','Comprar barato / vender caro'],['stockLow','Precio de compra',1,50],['stockHigh','Precio de venta',51,200]]],['Magia y panteón',[['spell','Hechizo Hand of Fate'],['magic','Magia mínima %',20,100],['pantheon','Colocar dios'],['god','ID de dios',0,10],['slot','Ranura (0–2)',0,2]]],['Sistema',[['save','Guardado automático']]]];
 $('controls').textContent='Piloto automático: todas las decisiones se toman sin configuración manual.';
 function renderAI(){
@@ -987,23 +1007,25 @@ timers.push(setInterval(quickRender,1000));
 quickRender();
 
 const manualPanel=document.createElement('details');manualPanel.id='cbManualIntervention';
-manualPanel.innerHTML='<summary>Intervención manual · terrones de prueba</summary><p>Introduce una cantidad de terrones de prueba (1–1000000). Se registra por separado, no cuenta como recolección natural y se descarta la ventana de aprendizaje en curso. La autorización se conserva solo mientras este panel siga cargado.</p><label><input type="checkbox" id="cbManualConsent"> Autorizo aportaciones manuales de prueba durante esta sesión.</label><label>Terrones <input id="cbManualAmount" type="number" min="1" max="1000000" step="1" value="10"></label><button type="button" id="cbManualAdd" disabled>Añadir terrones</button><p>Galletas: aportación artificial no habilitada por las reglas del repositorio.</p><button type="button" id="cbGrimoireAdd" hidden disabled></button><pre id="cbManualStatus" aria-live="polite"></pre><pre id="cbGrimoireStatus" aria-live="polite"></pre><button type="button" id="cbGrimoireCancel" hidden>Cancelar reserva del grimorio</button>';
+manualPanel.innerHTML='<summary>Intervención manual · recursos de prueba</summary><p>Introduce una cantidad de terrones de prueba (1–1000000). Se registra por separado, no cuenta como recolección natural y se descarta la ventana de aprendizaje en curso. La autorización se conserva solo mientras este panel siga cargado.</p><label><input type="checkbox" id="cbManualConsent"> Autorizo aportaciones manuales de prueba durante esta sesión.</label><label>Terrones <input id="cbManualAmount" type="number" min="1" max="1000000" step="1" value="10"></label><button type="button" id="cbManualAdd" disabled>Añadir terrones</button><label>Galletas <input id="cbCookieAmount" type="text" inputmode="decimal" maxlength="110" placeholder="Ej. 2,5m"></label><button type="button" id="cbCookieAdd" disabled>Añadir galletas</button><p>k = mil · m = millón · b = 10⁹ · t = 10¹² · qa = 10¹⁵ · qi = 10¹⁸. Solo saldo de prueba; sin otorgar prestigio ni logros directamente.</p><pre id="cbCookieStatus" aria-live="polite"></pre><button type="button" id="cbGrimoireAdd" hidden disabled></button><pre id="cbManualStatus" aria-live="polite"></pre><pre id="cbGrimoireStatus" aria-live="polite"></pre><button type="button" id="cbGrimoireCancel" hidden>Cancelar reserva del grimorio</button>';
 $('body').append(manualPanel);
 const manualConsent=$('cbManualConsent'),manualAdd=$('cbManualAdd'),manualStatus=$('cbManualStatus'),grimoireAdd=$('cbGrimoireAdd'),grimoireStatus=$('cbGrimoireStatus'),grimoireCancel=$('cbGrimoireCancel');
 function manualRender(){
  const locked=!manualStorageOK||manualPending()||!manualConsent.checked;
- manualAdd.disabled=locked;
+ manualAdd.disabled=locked||cookieManualPending()||!cookieManualOK;
+ $('cbCookieAdd').disabled=locked||!cookieManualOK||cookieManualPending();
+ $('cbCookieStatus').textContent=!cookieManualOK?'Registro de galletas no disponible.':cookieManualPending()?'Aportación pendiente de verificar; bloqueada.':cookieManualState?'Galletas manuales: '+cookieManualState.total.toExponential(4)+' · '+cookieManualState.count+' aportaciones.':'Sin aportaciones de galletas.';
  const tower=G.Objects['Wizard tower'],goal=manualState?.grimoireStatus||0;
  grimoireAdd.disabled=true;
  grimoireCancel.hidden=!manualGrimoireActive();
  if(!manualStorageOK)manualStatus.textContent='Registro local no disponible. Aportaciones bloqueadas.';
  else if(manualPending())manualStatus.textContent='Última aportación pendiente de confirmar. No se permite repetir.';
- else if(manualAssisted())manualStatus.textContent='Partida asistida · '+manualState.grantTotal+' terrones artificiales registrados en '+manualState.grantCount+' aportaciones.\nEvaluaciones antiguas conservadas: '+manualState.history.length;
+ else if(manualAssisted())manualStatus.textContent='Partida asistida · '+(manualState?.grantTotal||0)+' terrones artificiales registrados en '+(manualState?.grantCount||0)+' aportaciones.\nEvaluaciones antiguas conservadas: '+(manualState?.history.length||0);
  else manualStatus.textContent='Sin aportaciones manuales registradas.';
  grimoireStatus.textContent=goal===2?'Reserva para grimorio: '+(tower?.amount>0?'nivel '+tower.level+'/2':'esperando la primera torre')+' · saldo '+G.lumps:goal===3?'Objetivo grimorio nivel 2 completado.':goal===4?'Reserva cancelada.':goal===1?'Aportación de grimorio pendiente de confirmar.':'Sin objetivo de grimorio pendiente.';
 }
 function manualGrant(amount){
- if(!manualConsent.checked||!manualStorageOK||manualPending())return;
+ if(!manualConsent.checked||!manualStorageOK||manualPending()||!cookieManualOK||cookieManualPending())return;
  const tower=G.Objects['Wizard tower'];
  
  const plan=manualLumpPlan(G.lumps,typeof G.canLumps==='function'&&G.canLumps()&&!blocked()&&!shadowChallenge()&&!clickCombo(),manualState,Date.now(),amount);
@@ -1020,6 +1042,26 @@ function manualGrant(amount){
  manualAbortAnalysis();manualRender();
  decision('Intervención del jugador: +'+amount+' terrones de prueba · '+(manualState.grants.at(-1).applied?'confirmada':'no confirmada'));
 }
+function manualCookieGrant(){
+ if(!manualConsent.checked||!manualStorageOK||manualPending()||!cookieManualOK||cookieManualPending())return;
+ const input=$('cbCookieAmount'),status=$('cbCookieStatus');
+ const p=manualCookiePlan(G.cookies,input.value,!blocked()&&!shadowChallenge()&&!ultimateBusy(),Date.now());
+ if(!p){status.textContent='Cantidad inválida o partida ocupada. Prueba fuera de un combo.';return;}
+ const prior=cookieManualState,base=prior||{assisted:true,count:0,total:0,grants:[],history:[]};
+ if(!Number.isFinite(base.total+p.amount)||!Number.isSafeInteger(base.count+1))return;
+ if(!window.confirm('Añadir '+p.amount.toExponential(4)+' galletas de prueba al saldo? La partida quedará marcada como asistida.'))return;
+ backup('Antes de aportación manual de galletas');manualAbortAnalysis();
+ cookieManualState={...base,grants:[...base.grants,p].slice(-100)};
+ try{cookieManualSave();}catch{cookieManualState=prior;cookieManualOK=false;manualRender();return;}
+ // Solo saldo; no usar Earn ni incrementar cookiesEarned, prestigio o logros.
+ G.cookies=p.after;
+ if(G.cookies===p.after){p.applied=true;cookieManualState.count++;cookieManualState.total+=p.amount;}
+ try{cookieManualSave();}catch{cookieManualOK=false;}
+ try{G.WriteSave();}catch{}
+ manualAbortAnalysis();manualRender();input.value='';
+ decision('Intervención del jugador: aportación manual de galletas · '+(p.applied?'confirmada':'pendiente'));
+}
+$('cbCookieAdd').addEventListener('click',manualCookieGrant);
 manualConsent.addEventListener('change',manualRender);
 manualAdd.addEventListener('click',()=>manualGrant(Number($('cbManualAmount').value)));
 
@@ -1037,7 +1079,7 @@ function liveSnapshot(){
  const state=liveGame(G),config=liveFields(c,Object.keys(defaults).join(' '));
  const stages=Object.fromEntries(['Inicio','Desarrollo','Avanzada','Endgame'].filter(k=>evo.stages[k]).map(k=>[k,{...liveFields(evo.stages[k],'generation next'),rows:evo.stages[k].rows.map(livePolicy)}]));
  const histories=(a,keys,n)=>liveRows(Array.isArray(a)?a.slice(-n):[],keys,n);
- return {schema:1,version:'10.1',capturedAt:new Date().toISOString(),...state,bot:{running,stage,config,towerGoal:towerGoalSnapshot(),dqn:{...dqnStatus()},minigames:{gardenReserve,gardenActive:c.garden,marketActive:c.stock,marketStatus,marketChecks,marketBuys,marketSells,marketReserve,marketFree,marketRaw,marketReserveSeconds,marketFraction,spellActive:c.spell,pantheonActive:c.pantheon,pantheonStatus,pantheonVisualRepairs,pantheonNativeSwaps},manual:{assisted:manualAssisted(),...liveFields(manualState,'t before after amount applied grantCount grantTotal grimoireStatus'),grants:liveRows(manualState?.grants?.slice(-30)||[],'t before after amount applied',30),evaluations:manualState?.history.length||0,history:liveRows(manualState?.history||[],'t cps reward id achievements assisted',100)},remote:{enabled:!!rcSession&&rcEnable.checked,session:rcSession,last:rcLast},stats:liveFields(stats,'clicks purchases shimmers golden'),policy:livePolicy(activePolicy()),stages,
+ return {schema:1,version:'10.1',capturedAt:new Date().toISOString(),...state,bot:{running,stage,config,towerGoal:towerGoalSnapshot(),dqn:{...dqnStatus()},minigames:{gardenReserve,gardenActive:c.garden,marketActive:c.stock,marketStatus,marketChecks,marketBuys,marketSells,marketReserve,marketFree,marketRaw,marketReserveSeconds,marketFraction,spellActive:c.spell,pantheonActive:c.pantheon,pantheonStatus,pantheonVisualRepairs,pantheonNativeSwaps},manual:{assisted:manualAssisted(),cookieGrantTotal:cookieManualState?.total||0,cookieGrantCount:cookieManualState?.count||0,...liveFields(manualState,'t before after amount applied grantCount grantTotal grimoireStatus'),grants:liveRows(manualState?.grants?.slice(-30)||[],'t before after amount applied',30),evaluations:manualState?.history.length||0,history:liveRows(manualState?.history||[],'t cps reward id achievements assisted',100)},remote:{enabled:!!rcSession&&rcEnable.checked,session:rcSession,last:rcLast},stats:liveFields(stats,'clicks purchases shimmers golden'),policy:livePolicy(activePolicy()),stages,
    trial:liveFields(aiTrial,'t earned cps resets prestige won'),history:histories(aiHistory,'t reward policy id cps earned achievements prestige resets',250),
    review:liveFields(review,'version cycles simulations accepted rejected reverted elapsed turn'),champions:liveFields(review.champions,'Inicio Desarrollo Avanzada Endgame'),
    observatory:{...liveFields(obs,'active target ab completed'),samples:histories(obs.samples,'t active cps earned resets prestige won',120),pairs:histories(obs.pairs,'t a b aReward bReward difference',100),stalls:histories(obs.stalls,'t cps',100),simulation:histories(obsSimulation,'id score',30)},
