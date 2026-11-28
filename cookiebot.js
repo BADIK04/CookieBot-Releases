@@ -160,6 +160,17 @@ function buyUpgradeBatch(){
  if(count){stats.purchases+=count;turboUpgrades+=count;decision('Compra todas las mejoras disponibles: '+count);}
  return count;
 }
+function completionAchievementRows(){
+ const rows=[];
+ for(const b of G.ObjectsById){
+  const thresholds=new Set();
+  for(const a of Object.values(b.tieredAchievs||{})){const n=G.Tiers?.[a?.tier]?.achievUnlock;if(a&&!a.won&&Number.isFinite(n)&&n>b.amount&&n<=b.amount+100)thresholds.add(n);}
+  if(!G.HasAchiev?.('Builder')&&b.amount===0)thresholds.add(1);
+  const cost=bulkCost(b,100);
+  if(thresholds.size&&Number.isFinite(cost)&&cost>0)rows.push({b,cost,count:thresholds.size});
+ }
+ return rows;
+}
 function buyHundred(b){if(!b||G.buyMode===-1||blocked()||!Number.isFinite(bulkCost(b,100))||bulkCost(b,100)>budget())return false;const old=b.amount;b.buy(100);const gained=b.amount-old;if(gained===100){decision('Compra múltiple: '+b.name+' ×100');return true;}if(gained>0)decision('Compra parcial inesperada: '+b.name+' ×'+gained);return false;}
 loop('Compras',40,()=>{
  if(towerGoalActive()||blocked()||G.buyMode===-1||(c.combo&&(clickCombo()||G.shimmers.some(s=>s.type==='golden')||productionCombo()>=c.comboMin&&comboChain?.casts===1))||Date.now()<focusUntil||G.recalculateGains)return;
@@ -178,7 +189,9 @@ loop('Compras',40,()=>{
  if(/clicking|mouse/.test(d)&&/twice|double/.test(d))delta=Math.max(delta,(G.computedMouseCps||0)*Math.min(c.rate,G.fps||30));
  if(!delta)delta=income*0.005;
  options.push({name:u.name,price,delta,buy:()=>{u.buy();return !!u.bought;}});}
- const best=balancedTurboPurchase(options,cash,horizon,purchaseTurn);
+ const achievement=completionMode()&&c.build?completionBuildingChoice(completionAchievementRows(),cash):null;
+ const achievementOption=achievement?options.find(o=>o.building===achievement.b.id):null;
+ const best=achievementOption&&purchaseTurn==='building'?achievementOption:balancedTurboPurchase(options,cash,horizon,purchaseTurn);
  if(!best){plan='Ahorrando · saldo inversión '+ascFmt(cash)+' · reserva jardín '+ascFmt(Math.max(0,baseBudget()-cash));return;}
  plan=best.name+' · compra inmediata · retorno '+Math.ceil(best.price/best.delta)+' s';
  // Recheck budget immediately before every native purchase. Never spend a reserved balance.
@@ -191,7 +204,10 @@ loop('Recursos',5000,()=>{if(G.OnAscend)return;if(c.lumps&&G.canLumps?.()&&Date.
 const ascKey='cb94-celestial-v1';
 const ascControlKey='cb-ascension-control-v1';
 let ascControl={mode:'manual',minimum:15,target:0};
-try{const v=JSON.parse(localStorage.getItem(ascControlKey)||'null');if(v&&['manual','auto'].includes(v.mode)&&Number.isFinite(v.minimum)&&v.minimum>=5&&v.minimum<=720&&Number.isSafeInteger(v.target)&&v.target>=0)ascControl=v;}catch{}
+try{const v=JSON.parse(localStorage.getItem(ascControlKey)||'null');if(v&&['manual','auto','complete'].includes(v.mode)&&Number.isFinite(v.minimum)&&v.minimum>=5&&v.minimum<=720&&Number.isSafeInteger(v.target)&&v.target>=0)ascControl=v;}catch{}
+// One-time migration explicitly requested by the owner: autonomous completion.
+if(!localStorage.getItem('cb-completion-mode-v1')){ascControl={mode:'complete',minimum:10,target:0};try{localStorage.setItem('cb-completion-mode-v1','1');localStorage.setItem(ascControlKey,JSON.stringify(ascControl));}catch{}}
+function completionMode(){return ascControl.mode==='complete';}
 function saveAscControl(){try{localStorage.setItem(ascControlKey,JSON.stringify(ascControl));}catch{}}
 let ascMem={history:[],pending:null,simulations:0,reviewed:0};
 try{const a=JSON.parse(localStorage.getItem(ascKey)||'null');if(a&&Array.isArray(a.history))ascMem={...ascMem,...a};}catch(e){log('Ascensión: memoria no legible');}
@@ -240,7 +256,53 @@ function celestialPlan(graph,budget,depth=5,width=18){
  }if(!next.size)break;beam=[...next.values()].sort((a,b)=>b.score-a.score||a.cost-b.cost).slice(0,width);}
  return {...best,count};
 }
+// BEGIN COMPLETION PURE
+function completionCelestial(graph,budget,closure){
+ const have=new Set(graph.owned),route=[];let cost=0,score=0,count=0;
+ const targets=[...graph.nodes.values()].filter(n=>n.visible&&!have.has(n.name));
+ while(route.length<targets.length){
+  let best=null;
+  for(const n of targets){if(have.has(n.name))continue;
+   const path=closure(n.name,graph,have);if(!path?.length)continue;
+   const price=path.reduce((v,x)=>v+x.cost,0),value=path.reduce((v,x)=>v+1+Math.min(30,Math.max(0,x.utility||0))*.2,0);
+   count++;if(!Number.isFinite(price)||price>budget-cost)continue;
+   const priority=value/Math.max(1,price)**.45;
+   if(!best||priority>best.priority||priority===best.priority&&price<best.price)best={path,price,priority};
+  }
+  if(!best)break;
+  for(const n of best.path){if(!have.has(n.name)){have.add(n.name);route.push(n);score+=n.utility||0;}}
+  cost+=best.price;
+ }
+ let next=null;
+ for(const n of targets){if(have.has(n.name))continue;const path=closure(n.name,graph,have);if(!path?.length)continue;
+  const price=path.reduce((v,x)=>v+x.cost,0);if(Number.isFinite(price)&&(!next||price<next.price))next={name:n.name,price};
+ }
+ return {route,cost,score,have,count,next};
+}
+function completionAscension(s){
+ if(![s.elapsed,s.minimum,s.gain,s.cash,s.routeCount,s.futureCount,s.recovery,s.nearAchievements].every(Number.isFinite)||s.elapsed<0)return {ready:false,reason:0};
+ if(!s.routeCount)return {ready:false,reason:1};
+ const minimum=Math.max(5,s.minimum,Math.min(20,s.recovery*.5));
+ if(s.elapsed<minimum)return {ready:false,reason:2};
+ // Delay briefly for a concrete near-term gain, but never indefinitely.
+ if(s.elapsed<minimum+10&&s.futureCount>s.routeCount&&s.extraGain>0)return {ready:false,reason:4};
+ if(s.elapsed<minimum+15&&s.nearAchievements>0)return {ready:false,reason:5};
+ if(s.gain<=0&&s.cash<=0)return {ready:false,reason:1};
+ return {ready:true,reason:3};
+}
+function completionBuildingChoice(rows,cash){
+ return rows.filter(x=>Number.isFinite(x.cost)&&x.cost>0&&x.cost<=cash&&x.count>0)
+ .sort((a,b)=>b.count/Math.max(1,b.cost)**.5-a.count/Math.max(1,a.cost)**.5||a.cost-b.cost)[0]||null;
+}
+// END COMPLETION PURE
 function celestialOptions(graph,budget){
+ if(completionMode()){
+  const chosen=completionCelestial(graph,budget,celestialClosure),expanded=completionCelestial(graph,budget*1.5,celestialClosure);
+  const plans=[chosen,completionCelestial(graph,budget*.75,celestialClosure),completionCelestial(graph,budget*.5,celestialClosure)];
+  ascMem.simulations+=plans.reduce((n,p)=>n+p.count,0)+expanded.count;
+  return {chosen,goal:chosen.next?chosen.cost+chosen.next.price:0,plans,expanded,graph};
+ }
+
  const plans=[celestialPlan(graph,budget),celestialPlan(graph,budget*.75,4,12),celestialPlan(graph,budget*.5,4,12)];
  const expanded=celestialPlan(graph,budget*1.5,5,16);ascMem.simulations+=plans.reduce((v,p)=>v+p.count,0)+expanded.count;
  const best=plans[0];let chosen=best, goal=0;
@@ -329,8 +391,8 @@ function optimizeSlots(){
  }return [];
 }
 let ascCache=null,ascCacheAt=0,ascCacheSig='',ascActionAt=0,ascWasOn=false,ascClock=Date.now(),ascLastSave=0,ascStatus='Analizando',ascBlockedPurchase=null;
-function refreshAscPlan(force=false){const on=!!G.OnAscend,budget=ascNum(G.heavenlyChips)+(on?0:ascNum(G.ascendMeterLevel));const sig=on+'|'+(G.prestige||0)+'|'+G.heavenlyChips+'|'+Object.values(G.UpgradesById||{}).filter(u=>u?.pool==='prestige'&&u.bought).length;
- if(force||!ascCache||sig!==ascCacheSig||Date.now()-ascCacheAt>=30000){ascCache=celestialOptions(celestialGraph(!on),budget);ascCacheAt=Date.now();ascCacheSig=sig;}return ascCache;
+function refreshAscPlan(force=false){const on=!!G.OnAscend,budget=ascNum(G.heavenlyChips)+(on?0:ascNum(G.ascendMeterLevel));const sig=ascControl.mode+'|'+on+'|'+(G.prestige||0)+'|'+G.heavenlyChips+'|'+Object.values(G.UpgradesById||{}).filter(u=>u?.pool==='prestige'&&u.bought).length;
+ if(force||!ascCache||sig!==ascCacheSig||Date.now()-ascCacheAt>=(completionMode()?5000:30000)){ascCache=celestialOptions(celestialGraph(!on),budget);ascCacheAt=Date.now();ascCacheSig=sig;}return ascCache;
 }
 function recoveryBias(){const recent=ascMem.history.filter(h=>!!h.assisted===manualAssisted()&&h.recovered&&Number.isFinite(h.minutes)).slice(-5);if(recent.length<2)return 1;const average=recent.reduce((v,h)=>v+h.minutes,0)/recent.length;return Math.min(1.5,Math.max(.85,average/30));}
 function finishRecovery(p,recovered){ascMem.history.push({...p,assisted:manualAssisted(),recovered,minutes:p.active/60000,afterCps:ascNum(G.unbuffedCps||G.cookiesPs),afterPrestige:ascNum(G.prestige),finished:Date.now()});ascMem.history=ascMem.history.slice(-100);ascMem.pending=null;ascSave();decision('Ascensión: '+(recovered?'producción recuperada en '+ascFmt(p.active/60000)+' min':'medición interrumpida'));}
@@ -354,6 +416,7 @@ function celestialCanPurchase(u,chips){
  return !!u&&u.pool==='prestige'&&!u.bought&&!!u.canBePurchased&&Number.isFinite(chips)&&chips>=0&&typeof u.getPrice==='function'&&Number.isFinite(u.getPrice())&&u.getPrice()>=0&&u.getPrice()<=chips;
 }
 // END ASCENSION TIMING PURE
+let completionForecast={rate:0,extra:0,target:0,next:''}, completionEarnedSamples=[];
 let ascSamples=[],ascTimingState={ready:false,reason:0,minimum:0,wait:0};
 function ascEstimate(now,p,target){
  const gain=ascNum(G.ascendMeterLevel),prestige=ascNum(G.prestige),reset=G.resets||0;
@@ -364,10 +427,31 @@ function ascEstimate(now,p,target){
  const h=ascMem.history.filter(x=>x.recovered&&!!x.assisted===manualAssisted()&&Number.isFinite(x.minutes)).slice(-5);
  const recovery=h.length?h.reduce((n,x)=>n+x.minutes,0)/h.length:10;
  const elapsed=G.startDate?Math.max(0,(now-G.startDate)/60000):0;
- const state=ascTiming({gain,target,prestige,elapsed,recovery,routeScore:ascNum(p?.chosen?.score),rate,goal:ascNum(p?.expanded?.cost),cash:ascNum(G.heavenlyChips),minimum:ascControl.minimum});
+ let state;
+ if(completionMode()){
+  const earned=ascNum(G.cookiesEarned),resetCookies=ascNum(G.cookiesReset);
+  if(completionEarnedSamples.length&&(completionEarnedSamples[0].reset!==reset||completionEarnedSamples.at(-1).earned>earned))completionEarnedSamples=[];
+  if(!completionEarnedSamples.length||now-completionEarnedSamples.at(-1).t>=10000)completionEarnedSamples.push({t:now,earned,reset});
+  completionEarnedSamples=completionEarnedSamples.filter(x=>now-x.t<=120000);
+  const sample=completionEarnedSamples[0],base=Math.max(0,ascNum(G.unbuffedCps||G.cookiesPs)*(1-Math.min(1,ascNum(G.cpsSucked))));
+  const observed=sample&&now-sample.t>=20000?Math.max(0,(earned-sample.earned)/((now-sample.t)/1000)):base;
+  const income=Math.max(base,Math.min(observed,Math.max(base*3,1)));
+  let extra=0;
+  if(typeof G.HowMuchPrestige==='function'){
+   const current=Math.floor(G.HowMuchPrestige(resetCookies+earned)),future=Math.floor(G.HowMuchPrestige(resetCookies+earned+income*300));
+   if(Number.isFinite(current)&&Number.isFinite(future))extra=Math.max(0,future-current);
+  }
+  const graph=p.graph||celestialGraph(true),available=ascNum(G.heavenlyChips)+gain;
+  const current=completionCelestial(graph,available,celestialClosure);
+  const future=extra>0?completionCelestial(graph,available+extra,celestialClosure):current;
+  const near=c.build?completionAchievementRows().filter(x=>x.cost<=budget()&&x.count>0).length:0;
+  completionForecast={rate:income,extra,target:current.next?Math.max(0,current.cost+current.next.price-ascNum(G.heavenlyChips)):0,next:current.next?.name||''};
+  state=completionAscension({elapsed,minimum:ascControl.minimum,gain,cash:ascNum(G.heavenlyChips),routeCount:current.route.length,futureCount:future.route.length,recovery,nearAchievements:near,extraGain:extra});
+  if(ascControl.target>0&&gain<ascControl.target)state={ready:false,reason:1};
+ }else state=ascTiming({gain,target,prestige,elapsed,recovery,routeScore:ascNum(p?.chosen?.score),rate,goal:ascNum(p?.expanded?.cost),cash:ascNum(G.heavenlyChips),minimum:ascControl.minimum});
  return {...state,elapsed,recovery,rate};
 }
-function ascThreshold(p){if(ascControl.target>0)return ascControl.target;const base=Math.max(365,c.heaven,c.firstPrestige,Math.ceil((G.prestige||0)*.5));let target=Math.max(base,Math.ceil(base*recoveryBias()));
+function ascThreshold(p){if(ascControl.target>0)return ascControl.target;if(completionMode())return Math.max(0,Math.ceil((p?.chosen?.route.length?p.chosen.cost:p?.goal||0)-ascNum(G.heavenlyChips)));const base=Math.max(365,c.heaven,c.firstPrestige,Math.ceil((G.prestige||0)*.5));let target=Math.max(base,Math.ceil(base*recoveryBias()));
  if(p?.goal>0&&p.expanded.cost>ascNum(G.heavenlyChips)+target&&p.expanded.cost<=ascNum(G.heavenlyChips)+target*1.5)target=Math.ceil(p.expanded.cost-ascNum(G.heavenlyChips));return target;
 }
 loop('Ascensión inteligente 9.4',500,()=>{
@@ -378,10 +462,10 @@ loop('Ascensión inteligente 9.4',500,()=>{
  }
  if(ascWasOn){ascWasOn=false;ascCache=null;ascBlockedPurchase=null;ascSamples=[];}if(blocked())return;const p=refreshAscPlan(),target=ascThreshold(p);
  ascTimingState=ascEstimate(now,p,target);
- const guard=ascControl.mode==='manual'?'Acumulando pepitas · ascensión solo manual':!c.ascend?'Ascensión automática desactivada':towerGoalActive()?'Objetivo torre de magos activo':shadowChallenge()?'Desafío activo':protectRun()?'Protección de beneficio bursátil':ultimateBusy()?'Esperando fin del combo':now-lastAsc<=60000?'Intervalo entre ascensiones':ascMem.pending?.started?'Recuperando producción anterior':'';
- const reasons=['Datos insuficientes','Acumulando prestigio','Estabilización breve de la partida','Ascensión rentable según objetivos','Esperando ruta celestial cercana','Acumulando para una mejora importante'];
+ const guard=ascControl.mode==='manual'?'Acumulando pepitas · ascensión solo manual':!c.ascend?'Ascensión automática desactivada':towerGoalActive()?'Objetivo torre de magos activo':shadowChallenge()?'Desafío activo':protectRun()?'Protección de beneficio bursátil':ultimateBusy()?'Esperando fin del combo':now-lastAsc<=60000?'Intervalo entre ascensiones':ascMem.pending?.started&&!completionMode()?'Recuperando producción anterior':'';
+ const reasons=completionMode()?['Datos insuficientes','Ahorrando para una mejora celestial real','Estabilizando producción','Ruta celestial disponible','Esperando más mejoras con la producción actual','Terminando logros asequibles']:['Datos insuficientes','Acumulando prestigio','Estabilización breve de la partida','Ascensión rentable según objetivos','Esperando ruta celestial cercana','Acumulando para una mejora importante'];
  ascStatus='Objetivo: +'+ascFmt(target)+' prestigio; disponible: +'+ascFmt(G.ascendMeterLevel)+'\n'+(guard||reasons[ascTimingState.reason])+' · '+ascFmt(ascTimingState.elapsed)+' min de partida'+(ascTimingState.wait>0&&Number.isFinite(ascTimingState.wait)?' · espera estimada '+ascFmt(ascTimingState.wait)+' min':'');
- if(!guard&&ascTimingState.ready){
+ if(!guard&&ascTimingState.ready&&(!completionMode()||c.prestige&&p.chosen.route.length>0)){
   if(ascMem.pending?.started)finishRecovery(ascMem.pending,false);backup('Antes de ascender · 9.4');ascMem.pending={t:now,resets:G.resets||0,prestige:G.prestige||0,beforeCps:Math.max(1,ascNum(G.unbuffedCps||G.cookiesPs)),earned:ascNum(G.ascendMeterLevel),active:0,bought:[],slots:[],target,planned:p.chosen.route.map(x=>x.name)};ascSave();lastAsc=now;decision('Ascensión inteligente: +'+ascFmt(G.ascendMeterLevel)+' prestigio');G.Ascend(1);
  }
 });
@@ -733,6 +817,7 @@ loop('Piloto automático',10000,()=>{
 loop('Logros',2000,()=>{
  if(towerGoalActive()||blocked()||G.buyMode===-1||G.recalculateGains||ultimateBusy())return;
  const count=G.AchievementsOwned||0;if(count>achievementCount)log('Logros nuevos: +'+(count-achievementCount));achievementCount=count;
+ if(completionMode()){achievementTarget=completionBuildingChoice(completionAchievementRows(),budget())?.b.name||'Logros, producción y mejoras';return;}
  const candidates=[];
  for(const b of G.ObjectsById){for(const a of Object.values(b.tieredAchievs||{})){if(!a||a.won||a.tier==null)continue;const n=G.Tiers?.[a.tier]?.achievUnlock;if(!Number.isFinite(n)||n<=b.amount||n-b.amount>10)continue;const cost=bulkCost(b,100);if(cost<=budget()*activePolicy().achievement)candidates.push({b,n,cost});}}
  candidates.sort((a,b)=>a.cost-b.cost);const next=candidates[0];
@@ -1005,7 +1090,7 @@ loop('Revisión estratégica 9',1000,()=>{const now=Date.now(),dt=now-reviewCloc
 loop('Memoria revisión',60000,saveReview);
 
 loop('Guardado',60000,()=>{rngSave();if(c.save)G.WriteSave();});
-const host=document.createElement('div');document.body.append(host);const root=host.attachShadow({mode:'open'});root.innerHTML=`<style>:host{position:fixed;right:16px;top:65px;z-index:2147483647;font:13px system-ui;color:#e8e7f2}*{box-sizing:border-box}main{width:min(365px,90vw);background:#171923;border:1px solid #36384b;border-radius:16px;box-shadow:0 16px 60px #0009;overflow:hidden}header{padding:16px;background:#222438;display:flex;align-items:center;gap:8px}strong{font-size:17px;flex:1}button{background:#34354c;color:#eee;border:0;border-radius:8px;padding:8px;cursor:pointer}button:hover{background:#51536d}section{max-height:65vh;overflow:auto;padding:12px}details{background:#202230;border-radius:10px;margin:8px 0;padding:10px}summary{cursor:pointer;font-weight:650;color:#c4b5fd}label{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:10px 0}input[type=checkbox]{appearance:none;width:34px;height:19px;border-radius:20px;background:#505166;position:relative;cursor:pointer}input[type=checkbox]:checked{background:#55b995}input[type=checkbox]:before{content:'';position:absolute;width:13px;height:13px;top:3px;left:3px;background:white;border-radius:50%}input:checked:before{left:18px}input[type=range]{width:115px;accent-color:#a78bfa}select{background:#34354c;color:white;border:0;padding:5px;border-radius:5px}small{color:#a5a8ba}#stats{padding:10px;background:#292b3d;border-radius:9px;line-height:1.7}footer{padding:10px;display:flex;gap:8px}pre{white-space:pre-wrap;font:11px monospace;color:#a5a8ba}</style><main><header><strong>🍪 CookieBot Ultimate 1.0.11</strong><button id="pause">Pausar</button><button id="fold">−</button></header><section id="body"><div id="stats"></div><div id="controls"></div><details id="aiDetails"><summary>🧠 Aprendizaje de la IA</summary><div id="aiStatus" style="margin:10px 0;line-height:1.6"></div><label>Etapa <select id="aiFilter"><option value="auto">Actual</option><option>Inicio</option><option>Desarrollo</option><option>Avanzada</option><option>Endgame</option></select></label><div id="aiScores"></div><details open><summary>Evolución y RNG</summary><pre id="evoStats" style="max-height:260px;overflow:auto"></pre></details><div id="aiGraph" style="margin:10px 0"></div><small>Recompensa de cada evaluación (no es un porcentaje de inteligencia).</small><pre id="aiHistory" style="max-height:160px;overflow:auto"></pre><button id="aiExport">Exportar aprendizaje</button></details><details id="reviewDetails"><summary>Autoactualización estratégica</summary><pre id="reviewStatus"></pre><pre id="reviewLog" style="max-height:180px;overflow:auto"></pre><button id="reviewExport">Exportar revisión</button></details><div id="decisionBox" style="margin:10px 0;padding:10px;background:#242638;border-radius:9px;border-left:3px solid #a78bfa"><strong style="font-size:13px">Última decisión</strong><p id="latest" style="margin:6px 0;line-height:1.5"></p><details open><summary>Historial importante</summary><pre id="decisions" style="max-height:190px;overflow:auto"></pre></details></div><details id="cbTechnical"><summary>Registro técnico</summary><pre id="logs"></pre></details></section><footer><button id="reset">Detener bot</button><button id="close">Cerrar bot</button></footer></main>`;
+const host=document.createElement('div');document.body.append(host);const root=host.attachShadow({mode:'open'});root.innerHTML=`<style>:host{position:fixed;right:16px;top:65px;z-index:2147483647;font:13px system-ui;color:#e8e7f2}*{box-sizing:border-box}main{width:min(365px,90vw);background:#171923;border:1px solid #36384b;border-radius:16px;box-shadow:0 16px 60px #0009;overflow:hidden}header{padding:16px;background:#222438;display:flex;align-items:center;gap:8px}strong{font-size:17px;flex:1}button{background:#34354c;color:#eee;border:0;border-radius:8px;padding:8px;cursor:pointer}button:hover{background:#51536d}section{max-height:65vh;overflow:auto;padding:12px}details{background:#202230;border-radius:10px;margin:8px 0;padding:10px}summary{cursor:pointer;font-weight:650;color:#c4b5fd}label{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:10px 0}input[type=checkbox]{appearance:none;width:34px;height:19px;border-radius:20px;background:#505166;position:relative;cursor:pointer}input[type=checkbox]:checked{background:#55b995}input[type=checkbox]:before{content:'';position:absolute;width:13px;height:13px;top:3px;left:3px;background:white;border-radius:50%}input:checked:before{left:18px}input[type=range]{width:115px;accent-color:#a78bfa}select{background:#34354c;color:white;border:0;padding:5px;border-radius:5px}small{color:#a5a8ba}#stats{padding:10px;background:#292b3d;border-radius:9px;line-height:1.7}footer{padding:10px;display:flex;gap:8px}pre{white-space:pre-wrap;font:11px monospace;color:#a5a8ba}</style><main><header><strong>🍪 CookieBot Ultimate 1.0.12</strong><button id="pause">Pausar</button><button id="fold">−</button></header><section id="body"><div id="stats"></div><div id="controls"></div><details id="aiDetails"><summary>🧠 Aprendizaje de la IA</summary><div id="aiStatus" style="margin:10px 0;line-height:1.6"></div><label>Etapa <select id="aiFilter"><option value="auto">Actual</option><option>Inicio</option><option>Desarrollo</option><option>Avanzada</option><option>Endgame</option></select></label><div id="aiScores"></div><details open><summary>Evolución y RNG</summary><pre id="evoStats" style="max-height:260px;overflow:auto"></pre></details><div id="aiGraph" style="margin:10px 0"></div><small>Recompensa de cada evaluación (no es un porcentaje de inteligencia).</small><pre id="aiHistory" style="max-height:160px;overflow:auto"></pre><button id="aiExport">Exportar aprendizaje</button></details><details id="reviewDetails"><summary>Autoactualización estratégica</summary><pre id="reviewStatus"></pre><pre id="reviewLog" style="max-height:180px;overflow:auto"></pre><button id="reviewExport">Exportar revisión</button></details><div id="decisionBox" style="margin:10px 0;padding:10px;background:#242638;border-radius:9px;border-left:3px solid #a78bfa"><strong style="font-size:13px">Última decisión</strong><p id="latest" style="margin:6px 0;line-height:1.5"></p><details open><summary>Historial importante</summary><pre id="decisions" style="max-height:190px;overflow:auto"></pre></details></div><details id="cbTechnical"><summary>Registro técnico</summary><pre id="logs"></pre></details></section><footer><button id="reset">Detener bot</button><button id="close">Cerrar bot</button></footer></main>`;
 const $=id=>root.getElementById(id);const groups=[['Estrategia adaptativa',[['autoStrategy','Adaptar estrategia automáticamente'],['smartBank','Reserva dinámica para Lucky'],['firstPrestige','Primer prestigio objetivo',1,1000],['relativePrestige','Aumento de prestigio objetivo %',1,100],['maxFail','Riesgo máximo de fallo %',0,100],['horizon','Horizonte (min)',5,180],['combo','Priorizar combos de magia'],['comboMin','Multiplicador CPS mínimo',2,30],['comboSeconds','Segundos restantes mínimos',3,30],['comboBoost','Clics rápidos durante combos'],['comboGod','Godzamok: vender edificios'],['comboSell','Máximo edificios vendidos',1,100],['comboLoss','Pérdida CPS estimada máxima %',1,5],['adaptive','Prestigio relativo y duración mínima'],['ascMinutes','Duración mínima run (min)',5,720]]],['Producción',[['click','Clic automático'],['rate','Clics / segundo',1,50],['golden','Doradas y renos'],['build','Edificios'],['upgrade','Mejoras'],['reserve','Reserva de galletas %',0,90]]],['Recursos',[['lumps','Terrones maduros'],['wrinklers','Wrinklers normales'],['wrinkle','Espera equivalente (min)',1,120],['level','Subir edificios de nivel'],['levelReserve','Reserva de terrones',0,100],['lumpRefills','Recargas inteligentes con terrones'],['refillReserve','Reserva mínima para recargas',0,1000]]],['Prestigio',[['ascend','Ascender automáticamente'],['heaven','Prestigio mínimo',1,10000],['prestige','Comprar mejoras celestiales'],['reincarnate','Reencarnar automáticamente']]],['Eventos',[['santa','Mejorar Santa'],['dragon','Dragón (niveles iniciales)'],['season','Cambiar temporada'],['seasonName','Temporada',['christmas','halloween','valentines','easter','fools']]]],['Jardín',[['garden','Plantar semilla elegida'],['harvest','Cosechar plantas maduras'],['plant','ID de semilla',0,33],['soil','ID de suelo',0,4]]],['Mercado',[['stock','Comprar barato / vender caro'],['stockLow','Precio de compra',1,50],['stockHigh','Precio de venta',51,200]]],['Magia y panteón',[['spell','Hechizo Hand of Fate'],['magic','Magia mínima %',20,100],['pantheon','Colocar dios'],['god','ID de dios',0,10],['slot','Ranura (0–2)',0,2]]],['Sistema',[['save','Guardado automático']]]];
 $('controls').textContent='Piloto automático: todas las decisiones se toman sin configuración manual.';
 function renderAI(){
@@ -1025,11 +1110,11 @@ $('aiDetails').addEventListener('toggle',renderAI);$('aiFilter').onchange=render
 $('aiExport').onclick=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify({memory:aiMemory,history:aiHistory,evolution:evo,review},null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='CookieBot-aprendizaje.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 
 // Celestial panel uses textContent for all game-derived strings.
-const ascPanel=document.createElement('details');ascPanel.id='cbCelestial';ascPanel.innerHTML='<summary>Ascensiones · control de pepitas</summary><label>Modo <select id="cbAscMode"><option value="manual">Acumular · solo manual</option><option value="auto">Automático conservador</option></select></label><label>Pepitas objetivo (0 = auto)<input id="cbAscTarget" type="number" min="0" step="1" style="width:95px"></label><label>Minutos mínimos<input id="cbAscMinimum" type="number" min="5" max="720" step="1" style="width:65px"></label><small>El modo manual conserva las compras celestiales y la reencarnación cuando asciendes tú.</small><pre id="cbAscStatus" style="max-height:280px;overflow:auto"></pre><details><summary>Rutas simuladas</summary><pre id="cbAscRoutes" style="max-height:220px;overflow:auto"></pre></details><details><summary>Ranuras permanentes</summary><pre id="cbAscSlots"></pre></details><details><summary>Aprendizaje entre ascensiones</summary><pre id="cbAscHistory" style="max-height:220px;overflow:auto"></pre></details><button id="cbAscExport">Exportar ascensiones</button>';
+const ascPanel=document.createElement('details');ascPanel.id='cbCelestial';ascPanel.innerHTML='<summary>Ascensiones · control de pepitas</summary><label>Modo <select id="cbAscMode"><option value="manual">Acumular · solo manual</option><option value="auto">Automático conservador</option><option value="complete">FULL · Logros y árbol celestial</option></select></label><label>Pepitas objetivo (0 = auto)<input id="cbAscTarget" type="number" min="0" step="1" style="width:95px"></label><label>Minutos mínimos<input id="cbAscMinimum" type="number" min="5" max="720" step="1" style="width:65px"></label><small>El modo manual conserva las compras celestiales y la reencarnación cuando asciendes tú.</small><pre id="cbAscStatus" style="max-height:280px;overflow:auto"></pre><details><summary>Rutas simuladas</summary><pre id="cbAscRoutes" style="max-height:220px;overflow:auto"></pre></details><details><summary>Ranuras permanentes</summary><pre id="cbAscSlots"></pre></details><details><summary>Aprendizaje entre ascensiones</summary><pre id="cbAscHistory" style="max-height:220px;overflow:auto"></pre></details><button id="cbAscExport">Exportar ascensiones</button>';
 $('body').insertBefore(ascPanel,$('decisionBox'));
 $('cbAscMode').value=ascControl.mode;$('cbAscTarget').value=ascControl.target;$('cbAscMinimum').value=ascControl.minimum;
-$('cbAscMode').onchange=()=>{ascControl.mode=$('cbAscMode').value;saveAscControl();};$('cbAscTarget').onchange=()=>{const n=Number($('cbAscTarget').value);if(Number.isSafeInteger(n)&&n>=0)ascControl.target=n;$('cbAscTarget').value=ascControl.target;saveAscControl();};$('cbAscMinimum').onchange=()=>{const n=Number($('cbAscMinimum').value);if(Number.isFinite(n)&&n>=5&&n<=720)ascControl.minimum=n;$('cbAscMinimum').value=ascControl.minimum;saveAscControl();};
-function renderAsc(){const p=ascCache, budget=ascNum(G.heavenlyChips)+(G.OnAscend?0:ascNum(G.ascendMeterLevel));$('cbAscStatus').textContent=ascStatus+'\nChips actuales: '+ascFmt(G.heavenlyChips)+'\nPresupuesto si asciende: '+ascFmt(budget)+'\nCoste ruta elegida: '+ascFmt(p?.chosen.cost||0)+'\nReserva prevista tras compras: '+ascFmt(Math.max(0,budget-(p?.chosen.cost||0)))+'\nRutas evaluadas: '+ascFmt(ascMem.simulations)+'\nFactor recuperación: '+recoveryBias().toFixed(2)+'\n'+(p?.chosen.route.length?p.chosen.route.map((x,i)=>(i+1)+'. '+x.name+' · '+ascFmt(x.cost)).join('\n'):'Sin compra prevista');
+$('cbAscMode').onchange=()=>{ascControl.mode=$('cbAscMode').value;ascCache=null;saveAscControl();};$('cbAscTarget').onchange=()=>{const n=Number($('cbAscTarget').value);if(Number.isSafeInteger(n)&&n>=0)ascControl.target=n;$('cbAscTarget').value=ascControl.target;saveAscControl();};$('cbAscMinimum').onchange=()=>{const n=Number($('cbAscMinimum').value);if(Number.isFinite(n)&&n>=5&&n<=720)ascControl.minimum=n;$('cbAscMinimum').value=ascControl.minimum;saveAscControl();};
+function renderAsc(){const p=ascCache, budget=ascNum(G.heavenlyChips)+(G.OnAscend?0:ascNum(G.ascendMeterLevel));$('cbAscStatus').textContent=ascStatus+(completionMode()?'\nModo FULL · producción estimada '+ascFmt(completionForecast.rate)+'/s\nPepitas extra estimadas en 5 min: '+ascFmt(completionForecast.extra)+'\nPróxima mejora pendiente: '+(completionForecast.next||'—')+'\nÁrbol: '+Object.values(G.UpgradesById).filter(u=>u.pool==='prestige'&&u.bought).length+'/'+Object.values(G.UpgradesById).filter(u=>u.pool==='prestige').length:'')+'\nChips actuales: '+ascFmt(G.heavenlyChips)+'\nPresupuesto si asciende: '+ascFmt(budget)+'\nCoste ruta elegida: '+ascFmt(p?.chosen.cost||0)+'\nReserva prevista tras compras: '+ascFmt(Math.max(0,budget-(p?.chosen.cost||0)))+'\nRutas evaluadas: '+ascFmt(ascMem.simulations)+'\nFactor recuperación: '+recoveryBias().toFixed(2)+'\n'+(p?.chosen.route.length?p.chosen.route.map((x,i)=>(i+1)+'. '+x.name+' · '+ascFmt(x.cost)).join('\n'):'Sin compra prevista');
  $('cbAscRoutes').textContent=p?[...p.plans,p.expanded].map((r,i)=>['100% presupuesto','75% presupuesto','50% presupuesto','150% presupuesto (futura)'][i]+': '+ascFmt(r.cost)+' HC · utilidad '+r.score.toFixed(2)+'\n'+r.route.map(x=>x.name).join(' → ')).join('\n\n'):'Pendiente de planificación';
  $('cbAscSlots').textContent=slotNames.map((n,i)=>n+': '+(!ascHas(n)?'Bloqueada':G.UpgradesById[G.permanentUpgrades?.[i]]?.name||'Vacía')).join('\n');
  const pending=ascMem.pending;$('cbAscHistory').textContent=(pending?'Seguimiento activo: '+ascFmt(pending.active/60000)+' min; objetivo '+ascFmt(pending.beforeCps)+' CPS\n':'')+'Ascensiones registradas: '+ascMem.history.length+'\n'+ascMem.history.slice(-10).reverse().map(h=>new Date(h.t).toLocaleString()+' · '+(h.recovered?'Recuperada':'Interrumpida')+' · '+ascFmt(h.minutes)+' min activos · '+ascFmt(h.earned)+' prestigio · '+h.bought.length+' mejoras').join('\n');}
@@ -1288,7 +1373,7 @@ function liveSnapshot(){
    trial:liveFields(aiTrial,'t earned cps resets prestige won'),history:histories(aiHistory,'t reward policy id cps earned achievements prestige resets',250),
    review:liveFields(review,'version cycles simulations accepted rejected reverted elapsed turn'),champions:liveFields(review.champions,'Inicio Desarrollo Avanzada Endgame'),
    observatory:{...liveFields(obs,'active target ab completed'),samples:histories(obs.samples,'t active cps earned resets prestige won',120),pairs:histories(obs.pairs,'t a b aReward bReward difference',100),stalls:histories(obs.stalls,'t cps',100),simulation:histories(obsSimulation,'id score',30)},
-   ascensions:{controlMode:ascControl.mode==='auto'?1:0,controlTarget:ascControl.target,controlMinimum:ascControl.minimum,...liveFields(ascMem,'simulations reviewed'),pending:liveFields(ascMem.pending,'t resets prestige beforeCps earned active target left'),history:histories(ascMem.history,'t resets prestige beforeCps earned active target left recovered minutes afterCps afterPrestige finished assisted',100)},
+   ascensions:{controlMode:ascControl.mode==='complete'?2:ascControl.mode==='auto'?1:0,controlTarget:ascControl.target,controlMinimum:ascControl.minimum,...liveFields(ascMem,'simulations reviewed'),pending:liveFields(ascMem.pending,'t resets prestige beforeCps earned active target left'),history:histories(ascMem.history,'t resets prestige beforeCps earned active target left recovered minutes afterCps afterPrestige finished assisted',100)},
    health:[...moduleHealth].slice(0,100).map(([name,row])=>({module:String(name).slice(0,80),...liveFields(row,'streak total until opens')})),
    telemetry:{...liveFields(telemetry,'events rewards started'),history:histories(telemetry.history,'t cps earned prestige assisted',120)}
  }};
