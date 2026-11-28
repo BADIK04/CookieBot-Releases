@@ -8,7 +8,7 @@ let c={...defaults,ascend:true,prestige:true,reincarnate:true,dragon:true,santa:
 let running=true, timers=[], logs=[], stats={clicks:0,purchases:0,shimmers:0,golden:0}, lastAsc=0;
 // BEGIN MANUAL PURE
 function manualValidGrant(g){
- return !!g&&[3,10].includes(g.amount)&&Number.isSafeInteger(g.t)&&g.t>0&&Number.isSafeInteger(g.before)&&g.before>=0&&Number.isSafeInteger(g.after)&&g.after===g.before+g.amount&&typeof g.applied==='boolean';
+ return !!g&&Number.isSafeInteger(g.amount)&&g.amount>=1&&g.amount<=1000000&&Number.isSafeInteger(g.t)&&g.t>0&&Number.isSafeInteger(g.before)&&g.before>=0&&Number.isSafeInteger(g.after)&&g.after===g.before+g.amount&&typeof g.applied==='boolean';
 }
 function manualNormalize(p){
  if(!p||p.assisted!==true||!manualValidGrant(p)||!Array.isArray(p.history))return null;
@@ -19,19 +19,19 @@ function manualNormalize(p){
  return p;
 }
 function manualLumpPlan(balance,allowed,existing,now,amount=10){
- if(!allowed||![3,10].includes(amount)||!Number.isSafeInteger(balance)||balance<0||balance>Number.MAX_SAFE_INTEGER-amount||!Number.isSafeInteger(now)||now<=0)return null;
+ if(!allowed||!Number.isSafeInteger(amount)||amount<1||amount>1000000||!Number.isSafeInteger(balance)||balance<0||balance>Number.MAX_SAFE_INTEGER-amount||!Number.isSafeInteger(now)||now<=0)return null;
  if(existing&&(!existing.applied||!existing.grants?.at(-1)?.applied||!Number.isSafeInteger(existing.grantCount+1)||!Number.isSafeInteger(existing.grantTotal+amount)))return null;
- if(amount===3&&existing&&existing.grimoireStatus!==0)return null;
+ 
  return {t:now,before:balance,after:balance+amount,amount,applied:false};
 }
 function manualPrepare(existing,grant){
  const base=existing||{...grant,assisted:true,history:[],grants:[],grantCount:0,grantTotal:0,grimoireStatus:0};
- return {...base,grants:[...base.grants,{...grant}].slice(-100),grimoireStatus:grant.amount===3?1:base.grimoireStatus};
+ return {...base,grants:[...base.grants,{...grant}].slice(-100),grimoireStatus:base.grimoireStatus};
 }
 function manualConfirm(state,balance){
  const g=state.grants.at(-1);if(g.applied||balance!==g.after)return false;
  g.applied=true;if(state.grantCount===0)state.applied=true;
- state.grantCount++;state.grantTotal+=g.amount;if(g.amount===3)state.grimoireStatus=2;
+ state.grantCount++;state.grantTotal+=g.amount;
  return true;
 }
 // END MANUAL PURE
@@ -117,7 +117,7 @@ const effective=()=>Math.max(0.01,G.cookiesPs*(1-(G.cpsSucked||0))+(c.click?Math
 // Native bulk quote plus a conservative allowance for per-unit rounding.
 function bulkCost(b,n){if(n===1)return Number(b.getPrice());if(typeof b.getSumPrice!=='function')return Infinity;const price=Number(b.getSumPrice(n));return Number.isFinite(price)&&price>0?price+n-1:Infinity;}
 loop('Compras',2000,()=>{
- if(towerGoalActive()||blocked()||(c.combo&&clickCombo())||Date.now()<focusUntil)return;
+ if(towerGoalActive()||blocked()||(c.combo&&ultimateBusy())||Date.now()<focusUntil)return;
  const income=effective(), cash=budget(), horizon=profile().horizon*60*activePolicy().h;
  const options=[];
  if(c.build)for(const b of G.ObjectsById){
@@ -252,14 +252,14 @@ loop('Ascensión inteligente 9.4',3000,()=>{
   ascStatus=p.goal?'Reserva para próxima ruta: '+ascFmt(p.goal)+' chips objetivo':'Ruta terminada; '+ascFmt(G.heavenlyChips)+' chips conservados';if(c.reincarnate&&now-ascActionAt>15000){if(ascMem.pending){ascMem.pending.left=G.heavenlyChips;ascMem.pending.slots=Array.isArray(G.permanentUpgrades)?G.permanentUpgrades.slice():[];ascSave();}decision('Reencarnación tras plan celestial');G.Reincarnate(1);ascActionAt=lastAsc=now;}return;
  }
  if(ascWasOn){ascWasOn=false;ascCache=null;ascBlockedPurchase=null;}if(blocked())return;const p=refreshAscPlan(),target=ascThreshold(p);ascStatus='Objetivo: +'+ascFmt(target)+' prestigio; disponible: +'+ascFmt(G.ascendMeterLevel);
- if(c.ascend&&!towerGoalActive()&&!shadowChallenge()&&!protectRun()&&!clickCombo()&&now-lastAsc>60000&&((G.ascendMeterLevel>=target&&(!c.adaptive||!G.startDate||now-G.startDate>=c.ascMinutes*60000))||shadowRapidReady())){
+ if(c.ascend&&!towerGoalActive()&&!shadowChallenge()&&!protectRun()&&!ultimateBusy()&&now-lastAsc>60000&&((G.ascendMeterLevel>=target&&(!c.adaptive||!G.startDate||now-G.startDate>=c.ascMinutes*60000))||shadowRapidReady())){
   if(ascMem.pending?.started)finishRecovery(ascMem.pending,false);backup('Antes de ascender · 9.4');ascMem.pending={t:now,resets:G.resets||0,prestige:G.prestige||0,beforeCps:Math.max(1,ascNum(G.unbuffedCps||G.cookiesPs)),earned:ascNum(G.ascendMeterLevel),active:0,bought:[],slots:[],target,planned:p.chosen.route.map(x=>x.name)};ascSave();lastAsc=now;decision('Ascensión inteligente: +'+ascFmt(G.ascendMeterLevel)+' prestigio');G.Ascend(1);
  }
 });
 
-loop('Temporadas',10000,()=>{if(towerGoalActive()||blocked()||clickCombo()||shadowChallenge())return;if(c.santa&&G.santaLevel<14&&typeof G.UpgradeSanta==='function')G.UpgradeSanta();if(c.dragon&&typeof G.UpgradeDragon==='function'&&G.dragonLevel<(G.dragonLevels?.length||5)-1&&!G.promptOn)G.UpgradeDragon();if(c.season&&G.season!==c.seasonName){const names={christmas:'A festive hat',halloween:'Ghostly biscuit',valentines:'Lovesick biscuit',easter:'Bunny biscuit',fools:'Fool\'s biscuit'};const name=c.seasonName==='christmas'?'Festive biscuit':names[c.seasonName];const u=G.Upgrades[name];if(u?.unlocked&&u.getPrice()<=budget())u.buy();}});
+loop('Temporadas',10000,()=>{if(towerGoalActive()||blocked()||ultimateBusy()||shadowChallenge())return;if(c.santa&&G.santaLevel<14&&typeof G.UpgradeSanta==='function')G.UpgradeSanta();if(c.dragon&&typeof G.UpgradeDragon==='function'&&G.dragonLevel<(G.dragonLevels?.length||5)-1&&!G.promptOn)G.UpgradeDragon();if(c.season&&G.season!==c.seasonName){const names={christmas:'A festive hat',halloween:'Ghostly biscuit',valentines:'Lovesick biscuit',easter:'Bunny biscuit',fools:'Fool\'s biscuit'};const name=c.seasonName==='christmas'?'Festive biscuit':names[c.seasonName];const u=G.Upgrades[name];if(u?.unlocked&&u.getPrice()<=budget())u.buy();}});
 // Garden: ordered parent recipes; preserve immature mutations and free tiles.
-const recipes=[['bakerWheat','bakerWheat','thumbcorn'],['bakerWheat','bakerWheat','bakeberry'],['bakerWheat','thumbcorn','cronerice'],['bakerWheat','cronerice','gildmillet'],['thumbcorn','cronerice','glovemorel'],['bakerWheat','gildmillet','clover'],['clover','clover','goldenClover'],['cronerice','gildmillet','shimmerlily'],['shimmerlily','cronerice','elderwort'],['shimmerlily','gildmillet','whiskerbloom'],['whiskerbloom','whiskerbloom','chimerose'],['whiskerbloom','chimerose','nursetulip'],['chocoroot','bakeberry','queenbeet'],['queenbeet','queenbeet','duketater'],['queenbeet','queenbeet','juicyQueenbeet'],['elderwort','tidygrass','everdaisy'],['meddleweed','meddleweed','brownMold'],['meddleweed','meddleweed','crumbspore'],['brownMold','bakerWheat','chocoroot'],['brownMold','brownMold','whiteMildew'],['whiteMildew','chocoroot','whiteChocoroot'],['crumbspore','crumbspore','doughshroom'],['crumbspore','thumbcorn','glovemorel'],['crumbspore','doughshroom','foolBolete'],['crumbspore','greenRot','wrinklegill'],['whiteMildew','gildmillet','greenRot'],['greenRot','greenRot','keenmoss'],['keenmoss','keenmoss','wardlichen'],['wardlichen','whiteMildew','ichorpuff'],['doughshroom','greenRot','shriekbulb'],['chocoroot','bakerWheat','tidygrass'],['tidygrass','elderwort','everdaisy']];
+const recipes=[["bakerWheat","bakerWheat","thumbcorn"],["bakerWheat","thumbcorn","cronerice"],["cronerice","thumbcorn","gildmillet"],["bakerWheat","gildmillet","clover"],["clover","gildmillet","shimmerlily"],["bakerWheat","gildmillet","goldenClover"],["shimmerlily","cronerice","elderwort"],["bakerWheat","bakerWheat","bakeberry"],["bakerWheat","brownMold","chocoroot"],["brownMold","brownMold","whiteMildew"],["whiteMildew","chocoroot","whiteChocoroot"],["shimmerlily","whiteChocoroot","whiskerbloom"],["shimmerlily","whiskerbloom","chimerose"],["whiskerbloom","whiskerbloom","nursetulip"],["chocoroot","bakeberry","queenbeet"],["queenbeet","queenbeet","duketater"],["queenbeet","queenbeet","queenbeetLump",8],["crumbspore","crumbspore","doughshroom"],["crumbspore","thumbcorn","glovemorel"],["crumbspore","shimmerlily","cheapcap"],["crumbspore","brownMold","wrinklegill"],["whiteMildew","clover","greenRot"],["greenRot","brownMold","keenmoss"],["cronerice","whiteMildew","wardlichen"],["chocoroot","keenmoss","drowsyfern"],["doughshroom","greenRot","foolBolete"],["wrinklegill","elderwort","shriekbulb"],["bakerWheat","whiteChocoroot","tidygrass"],["tidygrass","elderwort","everdaisy",6],["elderwort","crumbspore","ichorpuff"]];
 let gardenGoal='', gardenSince=0;
 // BEGIN MINI PURE
 function miniLayout(tiles,same,required=2){
@@ -297,38 +297,83 @@ function miniMarketPlan(price,history,stock,max,bank,raw,entry,stage='Endgame'){
  if(stock>0&&price>=Math.max(high,entry>0?entry*1.3:high))return {sell:stock};
  const limit=miniMarketLimits(stage),cost=price*raw*1.2,reserve=raw*limit.seconds;
  // Keep the reserve AFTER payment; allow only one share early and never bypass the native price.
- const qty=Math.min(Math.floor(max-stock),Math.max(1,Math.floor(max*.05)),limit.units,Math.floor(Math.min(bank*limit.fraction,Math.max(0,bank-reserve))/cost));
+ const qty=Math.min(Math.floor(max-stock),Math.max(1,Math.floor(max*.05)),limit.units,Math.floor(Math.min(bank*limit.fraction*ultimateMarketRisk(history),Math.max(0,bank-reserve))/cost));
  return price<=low&&qty>0?{buy:qty}:null;
 }
 function miniPantheonPlan(click,prestige,sell,clickShare,hasMilk){
- if(sell&&click)return ['ruin','labor',prestige>0?'mother':'creation'];
- if(click&&clickShare>=.18)return ['labor',prestige>0&&hasMilk?'mother':'creation','industry'];
+ if(sell&&click)return ['ruin','labor',hasMilk?'mother':'industry'];
+ if(click&&clickShare>=.18)return ['labor',hasMilk?'mother':'creation','industry'];
  return hasMilk?['mother','industry','labor']:['industry','creation','labor'];
 }
 // END MINI PURE
+// BEGIN ULTIMATE PURE
+function ultimateRecipe(plants,tiles){
+ if(plants.meddleweed&&!plants.meddleweed.unlocked&&plants.clover?.unlocked)return [null,null,'meddleweed'];
+ const candidates=recipes.filter(r=>plants[r[2]]&&!plants[r[2]].unlocked&&plants[r[0]]?.unlocked&&plants[r[1]]?.unlocked&&(!r[3]||tiles>=9));
+ if(plants.meddleweed?.unlocked&&['brownMold','crumbspore'].some(k=>plants[k]&&!plants[k].unlocked))return ['meddleweed','meddleweed','spores'];
+ return candidates[0]||(plants.meddleweed&&!plants.meddleweed.unlocked?[null,null,'meddleweed']:null);
+}
+function ultimateLayout(tiles,recipe){
+ const [a,b,,required]=recipe;
+ if(!a)return [];
+ if(required===6){
+  let best=[],score=-1;
+  for(const t of tiles){const n=tiles.filter(p=>p!==t&&Math.abs(p.x-t.x)<=1&&Math.abs(p.y-t.y)<=1);if(n.length<6)continue;
+   const rows=tiles.map(p=>({...p,role:n.indexOf(p)>=0&&n.indexOf(p)<6?n.indexOf(p)%2:-1}));
+   const kept=rows.filter(p=>p.role>=0&&p.parent===p.role).length;if(kept>score){score=kept;best=rows;}
+  }return best;
+ }
+ return miniLayout(tiles,a===b,required||2);
+}
+function ultimateSoil(goal,ready,amount){
+ if(goal==='Producción')return amount>=50?'fertilizer':'dirt';
+ if(goal==='meddleweed'||goal==='spores')return amount>=50?'fertilizer':'dirt';
+ return ready&&amount>=300?'woodchips':amount>=50?'fertilizer':'dirt';
+}
+function ultimateMode(buff,click,pending){return click||buff>1||pending?'combo':'growth';}
+function ultimateMarketRisk(history){
+ const h=history.filter(x=>Number.isFinite(x)&&x>0).slice(-30);if(h.length<10)return 1;
+ const mean=h.reduce((a,b)=>a+b,0)/h.length,sd=Math.sqrt(h.reduce((a,b)=>a+(b-mean)**2,0)/h.length);
+ return Math.max(.25,Math.min(1,1/(1+sd/mean*3)));
+}
+// END ULTIMATE PURE
+function ultimateBusy(){return ultimateMode(Object.values(G.buffs||{}).reduce((n,b)=>n*Math.max(1,Number(b.multCpS)||1),1),clickCombo(),G.shimmers.some(s=>s.type==='golden'))==='combo';}
 let gardenPlan=null,gardenPlanKey='';
-loop('Jardín 10.2',10000,()=>{
- gardenReserve=0;gardenReserveUntil=0;
- const m=mini('Farm');if(!c.garden||!m?.plants||m.freeze||blocked()||clickCombo()||productionCombo()>1||shadowChallenge())return;
+loop('Jardín Ultimate',1000,()=>{
+ const m=mini('Farm');if(!c.garden||!m?.plants||m.freeze||blocked()||shadowChallenge())return;
  const tiles=[];for(let y=0;y<6;y++)for(let x=0;x<6;x++)if(m.isTileUnlocked(x,y)&&Array.isArray(m.plot?.[y]?.[x]))tiles.push({x,y,t:m.plot[y][x]});
  if(!tiles.length)return;
- const P=m.plants;let recipe=recipes.find(([a,b,z])=>P[a]?.unlocked&&P[b]?.unlocked&&P[z]&&!P[z].unlocked&&z!=='juicyQueenbeet'&&z!=='everdaisy'&&z!=='brownMold'&&z!=='crumbspore');
- if(!recipe&&P.meddleweed&&!P.meddleweed.unlocked)recipe=[null,null,'meddleweed'];
- if(!recipe&&P.queenbeet?.unlocked&&P.juicyQueenbeet&&!P.juicyQueenbeet.unlocked&&tiles.length>=9)recipe=['queenbeet','queenbeet','juicyQueenbeet'];
- const goal=recipe?.[2]||'Producción';if(goal!==gardenGoal){gardenGoal=goal;gardenSince=Date.now();decision('Jardín: objetivo '+goal);}
+ const P=m.plants,recipe=ultimateRecipe(P,tiles.length),goal=recipe?.[2]||'Producción';
+ if(goal!==gardenGoal){gardenGoal=goal;gardenSince=Date.now();decision('Jardín: objetivo '+goal);}
  const parents=recipe?recipe.slice(0,2):[P.bakeberry?.unlocked?'bakeberry':'bakerWheat'];
- const allowed=new Set(parents);
- // Never destroy immature mutations; harvest mature new seeds and weeds using the native API.
- if(c.harvest)for(const {x,y,t} of tiles){const plant=m.plantsById[t[0]-1];if(!plant)continue;if(t[1]>=plant.mature&&(!plant.unlocked||plant.key==='meddleweed'||(!allowed.has(plant.key)&&plant.unlocked)||(!recipe&&allowed.has(plant.key))))m.harvest(x,y);}
- if(towerGoalActive()||recipe&&recipe[0]===null)return;
  const key=goal+'|'+tiles.map(t=>t.x+','+t.y).join(';');
- if(key!==gardenPlanKey){gardenPlanKey=key;gardenPlan=recipe?miniLayout(tiles.map(t=>({...t,parent:parents.indexOf(m.plantsById[t.t[0]-1]?.key)})),parents[0]===parents[1],goal==='juicyQueenbeet'?8:2):tiles.map(t=>({...t,role:0}));}
- let planted=0;for(const {x,y,role} of gardenPlan||[]){if(role<0||m.plot[y][x][0])continue;
-  const plant=P[parents[role]];if(!plant?.unlocked)continue;const cost=Number(m.getCost(plant));if(!Number.isFinite(cost)||cost<0||cost>effective()*1800)continue;
-  // Reserve one seed rather than requiring a fixed share of a perpetually spent bank.
-  if(G.cookies<cost){gardenReserve=cost;gardenReserveUntil=Date.now()+15000;break;}
-  const old=m.seedSelected;m.seedSelected=plant.id;try{m.clickTile(x,y);}finally{m.seedSelected=old;}
-  if(!m.plot[y][x][0])break;if(++planted>=2)break;
+ if(key!==gardenPlanKey){gardenPlanKey=key;gardenPlan=recipe?ultimateLayout(tiles.map(t=>({...t,parent:parents.indexOf(m.plantsById[t.t[0]-1]?.key)})),recipe):tiles.map(t=>({...t,role:0}));}
+ const roles=new Map((gardenPlan||[]).map(t=>[t.x+','+t.y,t.role]));
+ const busy=ultimateBusy();
+ if(c.harvest)for(const {x,y,t} of tiles){
+  const p=m.plantsById[t[0]-1];if(!p||t[1]<p.mature)continue;
+  const role=roles.get(x+','+y),expected=parents[role];
+  if(!p.unlocked){m.harvest(x,y);continue;}
+  if(goal==='spores'&&p.key==='meddleweed'){if(t[1]>=85)m.harvest(x,y);continue;}
+  if(!recipe&&p.key===parents[0]){if(p.key!=='bakeberry'||productionCombo()>1||t[1]>=85)m.harvest(x,y);continue;}
+  if(!busy&&(p.key!==expected||goal==='meddleweed'))m.harvest(x,y);
+ }
+ if(busy||towerGoalActive())return;
+ gardenReserve=0;gardenReserveUntil=0;
+ const ready=(gardenPlan||[]).filter(t=>t.role>=0).every(t=>{const v=m.plot[t.y][t.x],p=m.plantsById[v[0]-1];return p?.key===parents[t.role]&&v[1]>=p.mature;});
+ const soil=m.soils?.[ultimateSoil(goal,ready,m.parent?.amount||0)];
+ if(c.autoStrategy&&soil&&m.soil!==soil.id&&Date.now()>=m.nextSoil&&m.parent.amount>=soil.req)document.getElementById('gardenSoil-'+soil.id)?.click();
+ if(recipe&&!recipe[0])return;
+ let planted=0;
+ for(const {x,y,role} of gardenPlan||[]){
+  if(role<0||m.plot[y][x][0])continue;
+  const p=P[parents[role]];if(!p?.unlocked)continue;
+  // Start slower parents before faster ones when a recipe has different maturation times.
+  const slow=parents.map(k=>P[k]).filter(Boolean).sort((a,b)=>b.mature/Math.max(.01,b.ageTick+b.ageTickR/2)-a.mature/Math.max(.01,a.ageTick+a.ageTickR/2))[0];
+  if(recipe&&slow&&slow.key!==p.key){const delay=slow.mature/Math.max(.01,slow.ageTick+slow.ageTickR/2)-p.mature/Math.max(.01,p.ageTick+p.ageTickR/2);if(delay>1&&!(gardenPlan||[]).some(t=>{const v=m.plot[t.y][t.x];return m.plantsById[v[0]-1]?.key===slow.key&&v[1]>=Math.min(slow.mature,delay*(slow.ageTick+slow.ageTickR/2));}))continue;}
+  const cost=Number(m.getCost(p));if(!Number.isFinite(cost)||cost<0||cost>effective()*1800)continue;
+  if(budget()<cost){gardenReserve=cost;gardenReserveUntil=Date.now()+15000;break;}
+  const old=m.seedSelected;m.seedSelected=p.id;try{m.clickTile(x,y);}finally{m.seedSelected=old;}if(!m.plot[y][x][0])break;if(++planted>=2)break;
  }
 });
 const tradeHistory={},tradeEntry={};let tradeReset=G.resets||0,tradeTick=null,marketBuyMinute=null;
@@ -336,7 +381,7 @@ let marketStatus=0,marketChecks=0,marketBuys=0,marketSells=0,marketReserve=0,mar
 loop('Mercado 10.2.3',10000,()=>{
  marketStatus=0;
  if(!c.stock)return;const m=mini('Bank');if(!m?.goodsById)return;
- if(blocked()||clickCombo()||productionCombo()>1||shadowChallenge()){marketStatus=2;return;}
+ if(blocked()||ultimateBusy()||shadowChallenge()){marketStatus=2;return;}
  if(tradeReset!==(G.resets||0)){tradeReset=G.resets||0;for(const k of Object.keys(tradeHistory))delete tradeHistory[k];for(const k of Object.keys(tradeEntry))delete tradeEntry[k];tradeTick=null;marketBuyMinute=null;}
  const minute=Math.floor(Date.now()/60000),sample=minute!==tradeTick;tradeTick=minute;
  const raw=Number(G.cookiesPsRawHighest);if(!Number.isFinite(raw)||raw<=0||typeof m.getGoodMaxStock!=='function'||typeof m.getGoodPrice!=='function'||typeof m.buyGood!=='function'||typeof m.sellGood!=='function'){marketStatus=6;return;}
@@ -354,7 +399,7 @@ loop('Mercado 10.2.3',10000,()=>{
  if(!valid)marketStatus=6;
 });
 function protectRun(){const m=mini('Bank');return Boolean(m&&m.profit>=8e6&&m.profit<1e7&&!G.Achievements?.['Liquid assets']?.won);}
-let comboLastCast=0, comboLastSell=0;
+let comboLastCast=0, comboLastSell=0, comboChain=null;
 const comboBuffs=()=>Object.values(G.buffs||{});
 const clickCombo=()=>comboBuffs().some(b=>b.multClick>1);
 const productionCombo=()=>comboBuffs().filter(b=>b.multCpS>1&&b.time/(G.fps||30)>=c.comboSeconds).reduce((n,b)=>n*b.multCpS,1);
@@ -364,14 +409,20 @@ function grimoirePlan({magic,max,cost,fail,maxFail,mult,click,combo,min,threshol
  if(combo)return !click&&mult>=min;
  return magic>=max*threshold/100;
 }
+function ultimateSecondCast({magic,cost,fail,maxFail,mult,remaining,occupied,casts}){
+ return [magic,cost,fail,maxFail,mult,remaining,casts].every(Number.isFinite)&&!occupied&&casts===1&&cost>0&&magic>=cost&&fail>=0&&fail<=1&&fail*100<=maxFail&&mult>=7&&remaining>=4;
+}
 // END GRIMOIRE PURE
 loop('Grimorio adaptativo 11.1',250,()=>{
  const m=mini('Wizard tower');if(!c.spell||!c.golden||!m||blocked()||shadowChallenge()||typeof m.getSpellCost!=='function'||typeof m.castSpell!=='function'||typeof m.getFailChance!=='function')return;
  const spell=m.spells?.['hand of fate'];if(!spell)return;
- const fail=m.getFailChance(spell),mult=productionCombo();
- if(!grimoirePlan({magic:m.magic,max:m.magicM,cost:m.getSpellCost(spell),fail,maxFail:c.maxFail,mult,click:clickCombo(),combo:c.combo,min:c.comboMin,threshold:c.magic,occupied:G.shimmers.some(s=>s.type==='golden'),cooldown:Date.now()-comboLastCast<3000}))return;
+ const fail=m.getFailChance(spell),mult=productionCombo(),now=Date.now();
+ if(comboChain&&(now-comboChain.t>20000||comboChain.resets!==(G.resets||0)||mult<7))comboChain=null;
+ const remaining=comboBuffs().filter(b=>b.multCpS>1).reduce((n,b)=>Math.max(n,b.time/(G.fps||30)),0);
+ if(c.combo&&comboChain&&now-comboLastCast>=1000&&ultimateSecondCast({magic:m.magic,cost:m.getSpellCost(spell),fail,maxFail:c.maxFail,mult,remaining,occupied:G.shimmers.some(s=>s.type==='golden'),casts:comboChain.casts})){const before=m.magic;comboLastCast=now;m.castSpell(spell);if(m.magic<before){comboChain.casts=2;decision('Ultimate: segundo FtHoF con maná natural');}return;}
+ if(comboChain||!grimoirePlan({magic:m.magic,max:m.magicM,cost:m.getSpellCost(spell),fail,maxFail:c.maxFail,mult,click:clickCombo(),combo:c.combo,min:c.comboMin,threshold:c.magic,occupied:G.shimmers.some(s=>s.type==='golden'),cooldown:Date.now()-comboLastCast<3000}))return;
  comboLastCast=Date.now();const before=m.magic;m.castSpell(spell);
- if(m.magic<before)decision('FtHoF adaptativo · '+Math.round(fail*100)+'% fallo · CPS ×'+mult.toFixed(1));
+ if(m.magic<before){comboChain={t:now,resets:G.resets||0,casts:1};decision('FtHoF adaptativo · '+Math.round(fail*100)+'% fallo · CPS ×'+mult.toFixed(1));}
 });
 loop('Godzamok combo',200,()=>{
  if(towerGoalActive()||!c.comboGod||!c.click||!clickCombo()||G.OnAscend||G.AscendTimer||Date.now()-comboLastSell<15000)return;
@@ -420,7 +471,7 @@ loop('Panteón 10.2.1',5000,()=>{
   r.placeholder.style.display=r.slot>=0?'inline-block':'none';
  }
  pantheonStatus=1;
- if(clickCombo()||productionCombo()>1||m.swaps<=0||Date.now()-pantheonChange<30000)return;
+ if(ultimateBusy()||m.swaps<=0||Date.now()-pantheonChange<30000)return;
  const clickRate=c.click?Math.min(c.rate,G.fps||30)*Math.max(0,G.computedMouseCps||0):0;
  const share=clickRate/Math.max(1,clickRate+G.cookiesPs);
  const keys=miniPantheonPlan(c.click,G.prestige||0,c.comboGod,share,(G.milkProgress||0)>=1);
@@ -587,7 +638,7 @@ function aiChoose(rows){const untried=rows.findIndex(r=>!r.n);if(untried>=0)retu
 function aiSnapshot(){return {t:Date.now(),stage,prestige:G.prestige||0,resets:G.resets||0,earned:G.cookiesEarned||0,cps:Math.max(1,G.unbuffedCps||G.cookiesPs||0),won:allAchievements().filter(a=>a.won).length};}
 function aiSave(){try{localStorage.setItem(aiKey,JSON.stringify(aiMemory));}catch(e){log('IA: no se pudo guardar');}}
 // BEGIN DQN PURE
-const DQN_DIMS=[14,24,16,3],DQN_CAP=384,DQN_WARMUP=24,DQN_GAMMA=.95,DQN_LR=.001,DQN_WEIGHTS=[.4,.25,.15,.1,.1];
+const DQN_DIMS=[18,24,16,3],DQN_CAP=384,DQN_WARMUP=24,DQN_GAMMA=.95,DQN_LR=.001,DQN_WEIGHTS=[.4,.25,.15,.1,.1];
 const dqBound=(v,lo=-1,hi=1)=>Math.max(lo,Math.min(hi,Number.isFinite(v)?v:0));
 const dqNum=v=>Number.isFinite(Number(v))?Math.max(0,Number(v)):0;
 const dqLog=v=>Math.log1p(dqNum(v));
@@ -607,7 +658,7 @@ function dqState(s){
   dqBound(dqLog(s.prestige)/60,0,1),dqBound(dqLog(s.potential)/60,0,1),
   dqBound(s.normal/800,0,1),dqBound(s.shadow/50,0,1),
   dqBound(s.seeds/34,0,1),dqBound(Math.asinh(s.market/10000)/10),
-  dqBound(s.lumps/100,0,1),dqBound(s.types/20,0,1)]);
+  dqBound(s.lumps/100,0,1),dqBound(s.types/20,0,1),dqBound(s.mana,0,1),dqBound(s.swaps/3,0,1),dqBound(s.farmLevel/9,0,1),dqBound(s.comboReady,0,1)]);
 }
 function dqReward(a,b,seconds){
  if(!Number.isFinite(seconds)||seconds<=0||a.resets!==b.resets||b.earned<a.earned)return null;
@@ -619,7 +670,7 @@ function dqReward(a,b,seconds){
  const parts=[growth,production,celestial,achievements,mini];
  return {value:parts.reduce((sum,v,i)=>sum+v*DQN_WEIGHTS[i],0),parts};
 }
-function dqValidState(x){return Array.isArray(x)&&x.length===14&&x.every(v=>Number.isFinite(v)&&Math.abs(v)<=1);}
+function dqValidState(x){return Array.isArray(x)&&x.length===DQN_DIMS[0]&&x.every(v=>Number.isFinite(v)&&Math.abs(v)<=1);}
 function dqValidExperience(e){return !!e&&dqValidState(e.s)&&dqValidState(e.next)&&Number.isInteger(e.action)&&e.action>=0&&e.action<3&&Number.isFinite(e.reward)&&Math.abs(e.reward)<=1&&typeof e.done==='boolean';}
 function dqNew(random=Math.random){const online=dqNetwork(random);return {online,target:dqClone(online),replay:[],steps:0,updates:0,counts:[0,0,0],last:0,mean:0,loss:0,parts:[0,0,0,0,0]};}
 function dqValidModel(v){return !!v&&dqValidNet(v.online)&&dqValidNet(v.target)&&Array.isArray(v.replay)&&v.replay.length<=DQN_CAP&&v.replay.every(dqValidExperience)&&Number.isSafeInteger(v.steps)&&v.steps>=v.replay.length&&Number.isSafeInteger(v.updates)&&v.updates>=0&&Array.isArray(v.counts)&&v.counts.length===3&&v.counts.every(n=>Number.isSafeInteger(n)&&n>=0)&&[v.last,v.mean,v.loss].every(Number.isFinite)&&Array.isArray(v.parts)&&v.parts.length===5&&v.parts.every(x=>Number.isFinite(x)&&Math.abs(x)<=1);}
@@ -651,17 +702,31 @@ function dqRemember(m,e,parts,random=Math.random){
  if(m.replay.length>=DQN_WARMUP){let loss=0,n=0;for(let i=0;i<16;i++){const v=dqTrainOne(m,m.replay[Math.min(m.replay.length-1,Math.floor(random()*m.replay.length))]);if(v!==null){loss+=v;n++;}}if(n)m.loss=loss/n;}
  return true;
 }
+function dqMigrate(v){
+ if(v?.schema===2)return v;
+ if(v?.schema!==1)return null;
+ const copy=JSON.parse(JSON.stringify(v));
+ for(const m of [copy.natural,copy.assisted]){
+  if(!m||!Array.isArray(m.replay))return null;
+  for(const net of [m.online,m.target]){
+   if(!Array.isArray(net?.[0]?.w)||!net[0].w.every(r=>Array.isArray(r)&&r.length===14))return null;
+   net[0].w=net[0].w.map(r=>r.concat([0,0,0,0]));
+  }
+  for(const e of m.replay){if(e.s?.length!==14||e.next?.length!==14)return null;e.s=e.s.concat([0,0,0,0]);e.next=e.next.concat([0,0,0,0]);}
+ }
+ copy.schema=2;return copy;
+}
 // END DQN PURE
 const dqnKey='cb-dqn-v1';
-let dqn={schema:1,enabled:true,natural:dqNew(),assisted:dqNew()},dqnTrial=null,dqnClock=Date.now(),dqnStorageOK=true;
-try{const raw=localStorage.getItem(dqnKey);if(raw){const v=JSON.parse(raw);if(v?.schema!==1||typeof v.enabled!=='boolean'||!dqValidModel(v.natural)||!dqValidModel(v.assisted))throw Error('Memoria DQN inválida');dqn=v;}}catch{dqn.enabled=false;dqnStorageOK=false;}
+let dqn={schema:2,enabled:true,natural:dqNew(),assisted:dqNew()},dqnTrial=null,dqnClock=Date.now(),dqnStorageOK=true;
+try{const raw=localStorage.getItem(dqnKey);if(raw){const original=JSON.parse(raw),v=dqMigrate(original);if(v?.schema!==2||typeof v.enabled!=='boolean'||!dqValidModel(v.natural)||!dqValidModel(v.assisted))throw Error('Memoria DQN inválida');if(original.schema===1)localStorage.setItem('cb-dqn-v1-backup',raw);dqn=v;}}catch{dqn.enabled=false;dqnStorageOK=false;}
 function dqnSave(){try{if(dqnStorageOK)localStorage.setItem(dqnKey,JSON.stringify(dqn));}catch{dqnStorageOK=false;dqn.enabled=false;dqnTrial=null;aiTrial=null;log('DQN: almacenamiento no disponible; piloto clásico');}}
 function dqnModel(){return dqn[manualAssisted()?'assisted':'natural'];}
 function dqnAbort(){dqnTrial=null;dqnClock=Date.now();aiTrial=null;obsAbort();}
 function dqnSnapshot(){
  const bank=mini('Bank'),farm=mini('Farm'),ach=allAchievements(),earned=dqNum(G.cookiesEarned),total=dqNum(G.cookiesReset)+earned;
  const market=(Number.isFinite(bank?.profit)?bank.profit:0)+Object.values(bank?.goodsById||{}).reduce((v,g)=>v+dqNum(g?.stock)*dqNum(g?.val),0);
- return {t:Date.now(),stage,assisted:manualAssisted(),resets:dqNum(G.resets),prestige:dqNum(G.prestige),earned,cash:dqNum(G.cookies),cps:Math.max(1,dqNum(G.unbuffedCps??G.cookiesPs)),potential:Math.cbrt(total/1e12),normal:ach.filter(a=>a.won&&a.pool!=='shadow').length,shadow:ach.filter(a=>a.won&&a.pool==='shadow').length,seeds:Object.values(farm?.plants||{}).filter(p=>p?.unlocked).length,market:Number.isFinite(market)?market:0,lumps:dqNum(G.lumps),types:G.ObjectsById.filter(b=>b.amount>0).length,config:JSON.stringify(['click','golden','build','upgrade','lumps','wrinklers','ascend','prestige','reincarnate','dragon','santa','season','garden','harvest','stock','spell','pantheon','level','combo','comboGod','smartBank','autoStrategy','rate','reserve','horizon','seasonName'].map(k=>c[k]))};
+ return {t:Date.now(),stage,assisted:manualAssisted(),resets:dqNum(G.resets),prestige:dqNum(G.prestige),earned,cash:dqNum(G.cookies),cps:Math.max(1,dqNum(G.unbuffedCps??G.cookiesPs)),potential:Math.cbrt(total/1e12),normal:ach.filter(a=>a.won&&a.pool!=='shadow').length,shadow:ach.filter(a=>a.won&&a.pool==='shadow').length,seeds:Object.values(farm?.plants||{}).filter(p=>p?.unlocked).length,market:Number.isFinite(market)?market:0,lumps:dqNum(G.lumps),types:G.ObjectsById.filter(b=>b.amount>0).length,mana:(mini('Wizard tower')?.magic||0)/Math.max(1,mini('Wizard tower')?.magicM||0),swaps:mini('Temple')?.swaps||0,farmLevel:farm?.parent?.level||0,comboReady:ultimateBusy()?1:0,config:JSON.stringify(['click','golden','build','upgrade','lumps','wrinklers','ascend','prestige','reincarnate','dragon','santa','season','garden','harvest','stock','spell','pantheon','level','combo','comboGod','smartBank','autoStrategy','rate','reserve','horizon','seasonName'].map(k=>c[k]))};
 }
 function dqnStatus(){const m=dqnModel();return {enabled:dqn.enabled,storageOK:dqnStorageOK,assisted:manualAssisted(),steps:m.steps,replay:m.replay.length,updates:m.updates,epsilon:dqEpsilon(m),last:m.last,mean:m.mean,loss:m.loss,action:dqnTrial?.action??-1,seconds:dqnTrial?Math.max(0,Math.min(120,Math.floor((Date.now()-dqnTrial.start.t)/1000))):0,naturalSteps:dqn.natural.steps,assistedSteps:dqn.assisted.steps,parts:m.parts.slice(),counts:m.counts.slice()};}
 function dqnTick(){
@@ -722,7 +787,7 @@ loop('Revisión estratégica 9',1000,()=>{const now=Date.now(),dt=now-reviewCloc
 loop('Memoria revisión',60000,saveReview);
 
 loop('Guardado',60000,()=>{rngSave();if(c.save)G.WriteSave();});
-const host=document.createElement('div');document.body.append(host);const root=host.attachShadow({mode:'open'});root.innerHTML=`<style>:host{position:fixed;right:16px;top:65px;z-index:2147483647;font:13px system-ui;color:#e8e7f2}*{box-sizing:border-box}main{width:min(365px,90vw);background:#171923;border:1px solid #36384b;border-radius:16px;box-shadow:0 16px 60px #0009;overflow:hidden}header{padding:16px;background:#222438;display:flex;align-items:center;gap:8px}strong{font-size:17px;flex:1}button{background:#34354c;color:#eee;border:0;border-radius:8px;padding:8px;cursor:pointer}button:hover{background:#51536d}section{max-height:65vh;overflow:auto;padding:12px}details{background:#202230;border-radius:10px;margin:8px 0;padding:10px}summary{cursor:pointer;font-weight:650;color:#c4b5fd}label{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:10px 0}input[type=checkbox]{appearance:none;width:34px;height:19px;border-radius:20px;background:#505166;position:relative;cursor:pointer}input[type=checkbox]:checked{background:#55b995}input[type=checkbox]:before{content:'';position:absolute;width:13px;height:13px;top:3px;left:3px;background:white;border-radius:50%}input:checked:before{left:18px}input[type=range]{width:115px;accent-color:#a78bfa}select{background:#34354c;color:white;border:0;padding:5px;border-radius:5px}small{color:#a5a8ba}#stats{padding:10px;background:#292b3d;border-radius:9px;line-height:1.7}footer{padding:10px;display:flex;gap:8px}pre{white-space:pre-wrap;font:11px monospace;color:#a5a8ba}</style><main><header><strong>🍪 CookieBot 11.1 · Grimorio adaptativo</strong><button id="pause">Pausar</button><button id="fold">−</button></header><section id="body"><div id="stats"></div><div id="controls"></div><details id="aiDetails"><summary>🧠 Aprendizaje de la IA</summary><div id="aiStatus" style="margin:10px 0;line-height:1.6"></div><label>Etapa <select id="aiFilter"><option value="auto">Actual</option><option>Inicio</option><option>Desarrollo</option><option>Avanzada</option><option>Endgame</option></select></label><div id="aiScores"></div><details open><summary>Evolución y RNG</summary><pre id="evoStats" style="max-height:260px;overflow:auto"></pre></details><div id="aiGraph" style="margin:10px 0"></div><small>Recompensa de cada evaluación (no es un porcentaje de inteligencia).</small><pre id="aiHistory" style="max-height:160px;overflow:auto"></pre><button id="aiExport">Exportar aprendizaje</button></details><details id="reviewDetails"><summary>Autoactualización estratégica</summary><pre id="reviewStatus"></pre><pre id="reviewLog" style="max-height:180px;overflow:auto"></pre><button id="reviewExport">Exportar revisión</button></details><div id="decisionBox" style="margin:10px 0;padding:10px;background:#242638;border-radius:9px;border-left:3px solid #a78bfa"><strong style="font-size:13px">Última decisión</strong><p id="latest" style="margin:6px 0;line-height:1.5"></p><details open><summary>Historial importante</summary><pre id="decisions" style="max-height:190px;overflow:auto"></pre></details></div><details id="cbTechnical"><summary>Registro técnico</summary><pre id="logs"></pre></details></section><footer><button id="reset">Detener bot</button><button id="close">Cerrar bot</button></footer></main>`;
+const host=document.createElement('div');document.body.append(host);const root=host.attachShadow({mode:'open'});root.innerHTML=`<style>:host{position:fixed;right:16px;top:65px;z-index:2147483647;font:13px system-ui;color:#e8e7f2}*{box-sizing:border-box}main{width:min(365px,90vw);background:#171923;border:1px solid #36384b;border-radius:16px;box-shadow:0 16px 60px #0009;overflow:hidden}header{padding:16px;background:#222438;display:flex;align-items:center;gap:8px}strong{font-size:17px;flex:1}button{background:#34354c;color:#eee;border:0;border-radius:8px;padding:8px;cursor:pointer}button:hover{background:#51536d}section{max-height:65vh;overflow:auto;padding:12px}details{background:#202230;border-radius:10px;margin:8px 0;padding:10px}summary{cursor:pointer;font-weight:650;color:#c4b5fd}label{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:10px 0}input[type=checkbox]{appearance:none;width:34px;height:19px;border-radius:20px;background:#505166;position:relative;cursor:pointer}input[type=checkbox]:checked{background:#55b995}input[type=checkbox]:before{content:'';position:absolute;width:13px;height:13px;top:3px;left:3px;background:white;border-radius:50%}input:checked:before{left:18px}input[type=range]{width:115px;accent-color:#a78bfa}select{background:#34354c;color:white;border:0;padding:5px;border-radius:5px}small{color:#a5a8ba}#stats{padding:10px;background:#292b3d;border-radius:9px;line-height:1.7}footer{padding:10px;display:flex;gap:8px}pre{white-space:pre-wrap;font:11px monospace;color:#a5a8ba}</style><main><header><strong>🍪 CookieBot Ultimate 1.0</strong><button id="pause">Pausar</button><button id="fold">−</button></header><section id="body"><div id="stats"></div><div id="controls"></div><details id="aiDetails"><summary>🧠 Aprendizaje de la IA</summary><div id="aiStatus" style="margin:10px 0;line-height:1.6"></div><label>Etapa <select id="aiFilter"><option value="auto">Actual</option><option>Inicio</option><option>Desarrollo</option><option>Avanzada</option><option>Endgame</option></select></label><div id="aiScores"></div><details open><summary>Evolución y RNG</summary><pre id="evoStats" style="max-height:260px;overflow:auto"></pre></details><div id="aiGraph" style="margin:10px 0"></div><small>Recompensa de cada evaluación (no es un porcentaje de inteligencia).</small><pre id="aiHistory" style="max-height:160px;overflow:auto"></pre><button id="aiExport">Exportar aprendizaje</button></details><details id="reviewDetails"><summary>Autoactualización estratégica</summary><pre id="reviewStatus"></pre><pre id="reviewLog" style="max-height:180px;overflow:auto"></pre><button id="reviewExport">Exportar revisión</button></details><div id="decisionBox" style="margin:10px 0;padding:10px;background:#242638;border-radius:9px;border-left:3px solid #a78bfa"><strong style="font-size:13px">Última decisión</strong><p id="latest" style="margin:6px 0;line-height:1.5"></p><details open><summary>Historial importante</summary><pre id="decisions" style="max-height:190px;overflow:auto"></pre></details></div><details id="cbTechnical"><summary>Registro técnico</summary><pre id="logs"></pre></details></section><footer><button id="reset">Detener bot</button><button id="close">Cerrar bot</button></footer></main>`;
 const $=id=>root.getElementById(id);const groups=[['Estrategia adaptativa',[['autoStrategy','Adaptar estrategia automáticamente'],['smartBank','Reserva dinámica para Lucky'],['firstPrestige','Primer prestigio objetivo',1,1000],['relativePrestige','Aumento de prestigio objetivo %',1,100],['maxFail','Riesgo máximo de fallo %',0,100],['horizon','Horizonte (min)',5,180],['combo','Priorizar combos de magia'],['comboMin','Multiplicador CPS mínimo',2,30],['comboSeconds','Segundos restantes mínimos',3,30],['comboBoost','Clics rápidos durante combos'],['comboGod','Godzamok: vender edificios'],['comboSell','Máximo edificios vendidos',1,100],['comboLoss','Pérdida CPS estimada máxima %',1,5],['adaptive','Prestigio relativo y duración mínima'],['ascMinutes','Duración mínima run (min)',5,720]]],['Producción',[['click','Clic automático'],['rate','Clics / segundo',1,50],['golden','Doradas y renos'],['build','Edificios'],['upgrade','Mejoras'],['reserve','Reserva de galletas %',0,90]]],['Recursos',[['lumps','Terrones maduros'],['wrinklers','Wrinklers normales'],['wrinkle','Espera equivalente (min)',1,120],['level','Subir edificios de nivel'],['levelReserve','Reserva de terrones',0,100]]],['Prestigio',[['ascend','Ascender automáticamente'],['heaven','Prestigio mínimo',1,10000],['prestige','Comprar mejoras celestiales'],['reincarnate','Reencarnar automáticamente']]],['Eventos',[['santa','Mejorar Santa'],['dragon','Dragón (niveles iniciales)'],['season','Cambiar temporada'],['seasonName','Temporada',['christmas','halloween','valentines','easter','fools']]]],['Jardín',[['garden','Plantar semilla elegida'],['harvest','Cosechar plantas maduras'],['plant','ID de semilla',0,33],['soil','ID de suelo',0,4]]],['Mercado',[['stock','Comprar barato / vender caro'],['stockLow','Precio de compra',1,50],['stockHigh','Precio de venta',51,200]]],['Magia y panteón',[['spell','Hechizo Hand of Fate'],['magic','Magia mínima %',20,100],['pantheon','Colocar dios'],['god','ID de dios',0,10],['slot','Ranura (0–2)',0,2]]],['Sistema',[['save','Guardado automático']]]];
 $('controls').textContent='Piloto automático: todas las decisiones se toman sin configuración manual.';
 function renderAI(){
@@ -922,25 +987,25 @@ timers.push(setInterval(quickRender,1000));
 quickRender();
 
 const manualPanel=document.createElement('details');manualPanel.id='cbManualIntervention';
-manualPanel.innerHTML='<summary>Intervención manual · terrones de prueba</summary><p>Cada pulsación confirmada añade 10 terrones artificiales. Se registra por separado, no cuenta como recolección natural y se descarta la ventana de aprendizaje en curso. La autorización se conserva solo mientras este panel siga cargado.</p><label><input type="checkbox" id="cbManualConsent"> Autorizo aportaciones manuales de prueba durante esta sesión.</label><button type="button" id="cbManualAdd" disabled>+10 terrones</button> <button type="button" id="cbGrimoireAdd" disabled>+3 para grimorio nivel 2</button><pre id="cbManualStatus" aria-live="polite"></pre><pre id="cbGrimoireStatus" aria-live="polite"></pre><button type="button" id="cbGrimoireCancel" hidden>Cancelar reserva del grimorio</button>';
+manualPanel.innerHTML='<summary>Intervención manual · terrones de prueba</summary><p>Introduce una cantidad de terrones de prueba (1–1000000). Se registra por separado, no cuenta como recolección natural y se descarta la ventana de aprendizaje en curso. La autorización se conserva solo mientras este panel siga cargado.</p><label><input type="checkbox" id="cbManualConsent"> Autorizo aportaciones manuales de prueba durante esta sesión.</label><label>Terrones <input id="cbManualAmount" type="number" min="1" max="1000000" step="1" value="10"></label><button type="button" id="cbManualAdd" disabled>Añadir terrones</button><p>Galletas: aportación artificial no habilitada por las reglas del repositorio.</p><button type="button" id="cbGrimoireAdd" hidden disabled></button><pre id="cbManualStatus" aria-live="polite"></pre><pre id="cbGrimoireStatus" aria-live="polite"></pre><button type="button" id="cbGrimoireCancel" hidden>Cancelar reserva del grimorio</button>';
 $('body').append(manualPanel);
 const manualConsent=$('cbManualConsent'),manualAdd=$('cbManualAdd'),manualStatus=$('cbManualStatus'),grimoireAdd=$('cbGrimoireAdd'),grimoireStatus=$('cbGrimoireStatus'),grimoireCancel=$('cbGrimoireCancel');
 function manualRender(){
  const locked=!manualStorageOK||manualPending()||!manualConsent.checked;
  manualAdd.disabled=locked;
  const tower=G.Objects['Wizard tower'],goal=manualState?.grimoireStatus||0;
- grimoireAdd.disabled=locked||goal!==0||!tower||tower.level>=2;
+ grimoireAdd.disabled=true;
  grimoireCancel.hidden=!manualGrimoireActive();
  if(!manualStorageOK)manualStatus.textContent='Registro local no disponible. Aportaciones bloqueadas.';
  else if(manualPending())manualStatus.textContent='Última aportación pendiente de confirmar. No se permite repetir.';
  else if(manualAssisted())manualStatus.textContent='Partida asistida · '+manualState.grantTotal+' terrones artificiales registrados en '+manualState.grantCount+' aportaciones.\nEvaluaciones antiguas conservadas: '+manualState.history.length;
  else manualStatus.textContent='Sin aportaciones manuales registradas.';
- grimoireStatus.textContent=goal===2?'Reserva para grimorio: '+(tower?.amount>0?'nivel '+tower.level+'/2':'esperando la primera torre')+' · saldo '+G.lumps:goal===3?'Objetivo grimorio nivel 2 completado.':goal===4?'Reserva cancelada.':goal===1?'Aportación de grimorio pendiente de confirmar.':'Prueba adicional opcional: 3 terrones (1 + 2 para llegar del nivel 0 al 2).';
+ grimoireStatus.textContent=goal===2?'Reserva para grimorio: '+(tower?.amount>0?'nivel '+tower.level+'/2':'esperando la primera torre')+' · saldo '+G.lumps:goal===3?'Objetivo grimorio nivel 2 completado.':goal===4?'Reserva cancelada.':goal===1?'Aportación de grimorio pendiente de confirmar.':'Sin objetivo de grimorio pendiente.';
 }
 function manualGrant(amount){
  if(!manualConsent.checked||!manualStorageOK||manualPending())return;
  const tower=G.Objects['Wizard tower'];
- if(amount===3&&(!tower||tower.level>=2))return;
+ 
  const plan=manualLumpPlan(G.lumps,typeof G.canLumps==='function'&&G.canLumps()&&!blocked()&&!shadowChallenge()&&!clickCombo(),manualState,Date.now(),amount);
  if(!plan){manualStatus.textContent='Aportación no disponible en el estado actual.';return;}
  backup('Antes de aportación manual de terrones');manualAbortAnalysis();
@@ -956,8 +1021,8 @@ function manualGrant(amount){
  decision('Intervención del jugador: +'+amount+' terrones de prueba · '+(manualState.grants.at(-1).applied?'confirmada':'no confirmada'));
 }
 manualConsent.addEventListener('change',manualRender);
-manualAdd.addEventListener('click',()=>manualGrant(10));
-grimoireAdd.addEventListener('click',()=>manualGrant(3));
+manualAdd.addEventListener('click',()=>manualGrant(Number($('cbManualAmount').value)));
+
 grimoireCancel.onclick=()=>{if(manualGrimoireActive()){manualState.grimoireStatus=4;try{manualSave();}catch{manualStorageOK=false;}manualRender();}};
 loop('Objetivo grimorio 11.0.2',1000,()=>{
  if(!manualStorageOK||!manualGrimoireActive()||manualPending()||blocked()||shadowChallenge()||clickCombo()||towerGoalActive())return;
@@ -972,7 +1037,7 @@ function liveSnapshot(){
  const state=liveGame(G),config=liveFields(c,Object.keys(defaults).join(' '));
  const stages=Object.fromEntries(['Inicio','Desarrollo','Avanzada','Endgame'].filter(k=>evo.stages[k]).map(k=>[k,{...liveFields(evo.stages[k],'generation next'),rows:evo.stages[k].rows.map(livePolicy)}]));
  const histories=(a,keys,n)=>liveRows(Array.isArray(a)?a.slice(-n):[],keys,n);
- return {schema:1,version:'10.1',capturedAt:new Date().toISOString(),...state,bot:{running,stage,config,towerGoal:towerGoalSnapshot(),dqn:{...dqnStatus()},minigames:{gardenReserve,gardenActive:c.garden,marketActive:c.stock,marketStatus,marketChecks,marketBuys,marketSells,marketReserve,marketFree,marketRaw,marketReserveSeconds,marketFraction,spellActive:c.spell,pantheonActive:c.pantheon,pantheonStatus,pantheonVisualRepairs,pantheonNativeSwaps},manual:{assisted:manualAssisted(),...liveFields(manualState,'t before after amount applied grantCount grantTotal grimoireStatus'),grants:liveRows(manualState?.grants?.slice(-30)||[],'t before after amount applied',30),evaluations:manualState?.history.length||0,history:liveRows(manualState?.history||[],'t cps reward id achievements assisted',100)},remote:{enabled:!!rcSession&&rcEnable.checked,session:rcSession,last:rcLast},stats:liveFields(stats,'clicks purchases shimmers golden'),policy:livePolicy(activePolicy()),stages,
+ return {schema:1,version:'Ultimate 1.0',capturedAt:new Date().toISOString(),...state,bot:{running,stage,config,towerGoal:towerGoalSnapshot(),dqn:{...dqnStatus()},minigames:{gardenReserve,gardenActive:c.garden,marketActive:c.stock,marketStatus,marketChecks,marketBuys,marketSells,marketReserve,marketFree,marketRaw,marketReserveSeconds,marketFraction,spellActive:c.spell,pantheonActive:c.pantheon,pantheonStatus,pantheonVisualRepairs,pantheonNativeSwaps},manual:{assisted:manualAssisted(),...liveFields(manualState,'t before after amount applied grantCount grantTotal grimoireStatus'),grants:liveRows(manualState?.grants?.slice(-30)||[],'t before after amount applied',30),evaluations:manualState?.history.length||0,history:liveRows(manualState?.history||[],'t cps reward id achievements assisted',100)},remote:{enabled:!!rcSession&&rcEnable.checked,session:rcSession,last:rcLast},stats:liveFields(stats,'clicks purchases shimmers golden'),policy:livePolicy(activePolicy()),stages,
    trial:liveFields(aiTrial,'t earned cps resets prestige won'),history:histories(aiHistory,'t reward policy id cps earned achievements prestige resets',250),
    review:liveFields(review,'version cycles simulations accepted rejected reverted elapsed turn'),champions:liveFields(review.champions,'Inicio Desarrollo Avanzada Endgame'),
    observatory:{...liveFields(obs,'active target ab completed'),samples:histories(obs.samples,'t active cps earned resets prestige won',120),pairs:histories(obs.pairs,'t a b aReward bReward difference',100),stalls:histories(obs.stalls,'t cps',100),simulation:histories(obsSimulation,'id score',30)},
