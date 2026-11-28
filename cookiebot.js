@@ -1,0 +1,536 @@
+(()=>{if(location.hostname!=='orteil.dashnet.org'||!location.pathname.startsWith('/cookieclicker/')){alert('Abre Cookie Clicker oficial primero.');return;}try{
+(()=>{
+'use strict';
+if(!window.Game?.ready){alert('Abre Cookie Clicker y espera a que cargue.');return;}
+window.CookieBot?.stop?.();
+const G=Game, defaults={click:true,golden:true,build:true,upgrade:true,lumps:true,save:true,wrinklers:true,ascend:false,prestige:false,reincarnate:false,dragon:false,santa:false,season:false,garden:false,harvest:false,stock:false,spell:true,pantheon:false,level:false,rate:40,reserve:0,heaven:100,wrinkle:15,stockLow:5,stockHigh:80,magic:90,levelReserve:20,plant:0,soil:0,seasonName:'christmas',god:0,slot:0,horizon:30,combo:true,adaptive:true,ascMinutes:120,comboMin:7,comboSeconds:8,comboBoost:true,comboGod:false,comboSell:10,comboLoss:1,autoStrategy:true,firstPrestige:365,relativePrestige:20,maxFail:20,smartBank:true};
+let c={...defaults,ascend:true,prestige:true,reincarnate:true,dragon:true,santa:true,season:true,garden:true,harvest:true,stock:false,pantheon:true,level:true,comboGod:false,spell:false,rate:50,levelReserve:0,heaven:1};
+let running=true, timers=[], logs=[], stats={clicks:0,purchases:0,shimmers:0,golden:0}, lastAsc=0;
+
+// BEGIN OBSERVATORIO PURE
+function obsForecast(cash,rate,target){if(![cash,rate,target].every(Number.isFinite)||cash<0||target<0)return null;if(cash>=target)return 0;return rate>0?(target-cash)/rate:null;}
+function obsStagnation(samples){const a=samples.slice(-11);if(a.length<11)return false;const first=a[0],last=a.at(-1);if(last.active-first.active<600000||a.some(p=>p.stage!==first.stage||p.resets!==first.resets||p.prestige!==first.prestige||!Number.isFinite(p.cps)||p.cps<=0||p.cps>=1e300))return false;return Math.max(...a.slice(1).map(p=>p.cps))<first.cps*1.01&&last.won===first.won;}
+function obsFailure(row,now,ok){if(ok)return {streak:0,total:row.total,until:0,opens:0,message:''};const streak=row.streak+1,opens=row.opens+(streak>=3?1:0);return {...row,streak,total:row.total+1,opens,until:streak>=3?now+Math.min(300000,30000*Math.pow(2,Math.min(4,opens-1))):0};}
+function obsPairResult(pair){if(!pair||!Number.isFinite(pair.aReward)||!Number.isFinite(pair.bReward))return null;return {stage:pair.stage,a:pair.a,b:pair.b,aName:pair.aName,bName:pair.bName,aReward:pair.aReward,bReward:pair.bReward,difference:pair.bReward-pair.aReward};}
+function obsRank(policies,snap,horizon,score){return policies.map(p=>({id:p.id,name:p.name,score:score(p,snap,horizon)})).filter(x=>Number.isFinite(x.score)).sort((a,b)=>b.score-a.score);}
+// END OBSERVATORIO PURE
+
+const persist=()=>{};
+let decisions=[];try{decisions=JSON.parse(localStorage.getItem('cb-decisions-v5')||'[]');if(!Array.isArray(decisions))decisions=[];}catch{}
+const log=s=>{logs.unshift(new Date().toLocaleTimeString()+' · '+s);logs=logs.slice(0,20);};
+const decision=s=>{log(s);decisions.unshift({t:Date.now(),s});decisions=decisions.slice(0,200);try{localStorage.setItem('cb-decisions-v5',JSON.stringify(decisions));}catch{}};
+let focus='Crecimiento', focusUntil=0;
+function setFocus(next,reason){if(focus!==next){focus=next;decision('Estrategia: '+next+' — '+reason);}}
+
+const moduleHealth=new Map();
+const safe=(name,f)=>{const now=Date.now();let row=moduleHealth.get(name)||{streak:0,total:0,until:0,opens:0,message:''};if(row.until>now)return;try{f();if(row.streak){moduleHealth.set(name,obsFailure(row,now,true));log(name+': recuperado');}}catch(e){row=obsFailure(row,now,false);row.message=String(e?.message||e).slice(0,200);moduleHealth.set(name,row);try{window.CBDiagnostics?.record(name,e);}catch{}if(row.until>now)log(name+': aislado temporalmente ('+Math.ceil((row.until-now)/1000)+' s)');else if(!logs[0]?.endsWith(name+': '+row.message))log(name+': '+row.message);}};
+const loop=(name,ms,f)=>timers.push(setInterval(()=>{if(running)safe(name,f);},ms));
+const mini=n=>G.Objects[n]?.minigame;
+const blocked=()=>G.OnAscend||G.AscendTimer||G.promptOn;
+const backup=reason=>{try{const data=G.WriteSave(1);if(typeof data==='string'&&data.length>100){localStorage.setItem('cb7-backup',JSON.stringify({t:Date.now(),reason,data}));decision('Copia de seguridad: '+reason);}}catch(e){log('Copia: '+e.message);}};
+let stage='Inicio', strategy='Evaluando partida', runStart=Date.now(), previousEarned=G.cookiesEarned;
+const budget=()=>{let cash=G.cookies*(1-c.reserve/100);if(c.autoStrategy&&c.smartBank&&stage!=='Inicio'&&G.Has?.('Get lucky')){const target=Math.max(0,(G.unbuffedCps||G.cookiesPs)*6000);cash=Math.max(0,cash-Math.min(target,G.cookies*.35));}return cash;};
+function profile(){const unlocked=G.ObjectsById.filter(b=>b.amount>0).length;const prestige=G.prestige||0;stage=prestige>=1e9?'Endgame':prestige>=1e5||unlocked>=16?'Avanzada':unlocked>=8||prestige>0?'Desarrollo':'Inicio';const elapsed=(Date.now()-runStart)/60000;const horizon=c.autoStrategy?({Inicio:5,Desarrollo:20,Avanzada:60,Endgame:120}[stage]+Math.min(60,elapsed/20)):c.horizon;return {horizon,elapsed};}
+loop('Estrategia',2000,()=>{if(G.OnAscend)return;if(G.cookiesEarned<previousEarned)runStart=Date.now();previousEarned=G.cookiesEarned;const p=profile();strategy=stage+' · horizonte '+Math.round(p.horizon)+' min';});
+loop('Clics',100,()=>{if(c.click&&!blocked()&&!shadowNoClick()){for(let i=0,n=Math.floor(c.rate/10)+(Math.random()<c.rate%10/10?1:0);i<n;i++){G.ClickCookie();stats.clicks++;}}});
+loop('Galletas',250,()=>{if(c.golden&&!blocked()){const hold=shadowGoldenHold();for(const s of [...G.shimmers]){if(!['golden','reindeer'].includes(s.type)||s.force==='wrath'||(s.type==='golden'&&hold))continue;const before=G.cookies, prior=new Set(Object.keys(G.buffs||{})); s.pop();recordRng(s,prior,before);stats.shimmers++;if(s.type==='golden')stats.golden++;telemetry.events++;telemetry.rewards+=Math.max(0,G.cookies-before);}}});
+// Forecast purchases over a configurable horizon; only simulate building quantity, never buy during evaluation.
+let plan='Calculando...', lastPlan=0;
+const telemetry={events:0, rewards:0, history:[], started:Date.now()};
+try{Object.assign(telemetry,JSON.parse(localStorage.getItem('cb-adaptive-telemetry')||'{}'));}catch{}
+const effective=()=>Math.max(0.01,G.cookiesPs*(1-(G.cpsSucked||0))+(c.click?Math.min(c.rate, G.fps||30)*Math.max(0,G.computedMouseCps||0):0));
+// Native bulk quote plus a conservative allowance for per-unit rounding.
+function bulkCost(b,n){if(n===1)return Number(b.getPrice());if(typeof b.getSumPrice!=='function')return Infinity;const price=Number(b.getSumPrice(n));return Number.isFinite(price)&&price>0?price+n-1:Infinity;}
+loop('Compras',2000,()=>{
+ if(blocked()||(c.combo&&clickCombo())||Date.now()<focusUntil)return;
+ const income=effective(), cash=budget(), horizon=profile().horizon*60*activePolicy().h;
+ const options=[];
+ if(c.build)for(const b of G.ObjectsById){
+ const unitDelta=Math.max(0,b.storedCps||b.baseCps||0)*(G.globalCpsMult||1)+(b.id===0?Math.max(.1,(G.computedMouseCps||1)*.02)*Math.min(c.rate,G.fps||30):0);
+ for(const qty of [1,10,100]){const price=bulkCost(b,qty),delta=unitDelta*qty;if(Number.isFinite(price)&&price>0&&delta>0)options.push({name:b.name+' ×'+qty,price,delta,building:b.id,buy:()=>{const old=b.amount;b.buy(qty);if(b.amount>old&&qty>1)decision('Compra múltiple: '+b.name+' ×'+(b.amount-old));}});}
+ }
+ if(c.upgrade&&!shadowNoUpgrade())for(const u of G.UpgradesInStore){if(u.bought||['toggle','prestige','tech','debug'].includes(u.pool))continue;const price=u.getPrice();if(!(price>=0))continue;
+ // Conservative heuristic from description, not a game-state mutation.
+ const d=String(u.desc||'').toLowerCase();let delta=0;
+ const pct=d.match(/(?:cookie production multiplier|cookie production|cookies per second)[^%]{0,35}?([0-9]+(?:\.[0-9]+)?)\s*%/);
+ if(pct)delta=G.cookiesPs*Number(pct[1])/100;
+ for(const b of G.ObjectsById)if(d.includes(b.name.toLowerCase())&&/twice as efficient|twice as much|double/.test(d))delta=Math.max(delta,b.amount*(b.storedCps||0)*(G.globalCpsMult||1));
+ if(/clicking|mouse/.test(d)&&/twice|double/.test(d))delta=Math.max(delta,(G.computedMouseCps||0)*Math.min(c.rate,G.fps||30));
+ if(!delta)delta=income*0.005;
+ options.push({name:u.name,price,delta,buy:()=>u.buy()});}
+ for(const o of options){o.wait=Math.max(0,o.price-cash)/income;o.score=o.delta*Math.max(0,horizon-o.wait)-o.price; if(o.wait>horizon)o.score=-Infinity;}
+ options.sort((a,b)=>b.score-a.score);const candidates=options.slice(0,8);for(const a of candidates){if(a.wait>=horizon||!Number.isFinite(a.score))continue;const remaining=horizon-a.wait, after=Math.max(0,cash+income*a.wait-a.price), rate=income+a.delta;let extra=0;for(const b of candidates){if(a===b||(a.building!=null&&a.building===b.building))continue;const wait=Math.max(0,b.price-after)/rate;extra=Math.max(extra,b.delta*Math.max(0,remaining-wait)-b.price);}a.score+=.25*extra;}options.sort((a,b)=>b.score-a.score);let best=options[0];
+ if(!best||best.score<=0){best=options.filter(o=>o.price<=cash).sort((a,b)=>b.delta/Math.max(1,b.price)-a.delta/Math.max(1,a.price))[0];}
+ if(!best){plan='Ahorrando';return;}
+ // Never wait indefinitely for a distant speculative purchase.
+ if(best.wait>Math.min(activePolicy().wait,horizon/4)){best=options.filter(o=>o.price<=cash).sort((a,b)=>b.delta/Math.max(1,b.price)-a.delta/Math.max(1,a.price))[0]||best;}
+ plan=best.name+' · '+Math.ceil(best.wait)+' s · retorno '+Math.ceil(best.price/best.delta)+' s';
+ if(best.price<=cash){const old=G.cookies;best.buy();if(G.cookies<old)stats.purchases++;}
+});
+loop('Telemetría',60000,()=>{telemetry.history.push({t:Date.now(),cps:G.cookiesPs,earned:G.cookiesEarned,prestige:G.prestige});telemetry.history=telemetry.history.slice(-10080);localStorage.setItem('cb-adaptive-telemetry',JSON.stringify(telemetry));});
+loop('Recursos',5000,()=>{if(G.OnAscend)return;if(c.lumps&&G.canLumps?.()&&Date.now()-G.lumpT>=G.lumpRipeAge)G.clickLump();if(c.wrinklers){const a=G.wrinklers.filter(w=>w.phase===2);if(a.length>=G.getWrinklersMax()){const w=a.filter(w=>w.type===0&&w.sucked>=G.cookiesPs*c.wrinkle*60).sort((a,b)=>b.sucked-a.sucked)[0];if(w)w.hp=0;}}if(false&&c.level&&G.lumps>c.levelReserve){const b=G.ObjectsById.filter(b=>b.amount>0&&G.lumps-(b.level+1)>=c.levelReserve).sort((a,b)=>a.level-b.level)[0];b?.levelUp?.();}});
+// 9.4: bounded celestial planning and recovery feedback. No game-state mutation in simulations.
+const ascKey='cb94-celestial-v1';
+let ascMem={history:[],pending:null,simulations:0,reviewed:0};
+try{const a=JSON.parse(localStorage.getItem(ascKey)||'null');if(a&&Array.isArray(a.history))ascMem={...ascMem,...a};}catch(e){log('Ascensión: memoria no legible');}
+const ascSave=()=>{try{localStorage.setItem(ascKey,JSON.stringify(ascMem));}catch(e){window.CBDiagnostics?.record('Memoria celestial',e);}};
+const ascNum=x=>Number.isFinite(Number(x))?Math.max(0,Number(x)):0;
+const ascFmt=x=>Number(x).toLocaleString('es-ES',{maximumFractionDigits:1,notation:Math.abs(x)>=1e9?'compact':'standard'});
+const slotNames=['I','II','III','IV','V'].map(s=>'Permanent upgrade slot '+s);
+const ascHas=n=>!!G.Upgrades[n]?.bought;
+function celestialUtility(u){
+ const n=u.name.toLowerCase(), d=String(u.desc||'').replace(/<[^>]*>/g,' ').toLowerCase();
+ if(n==='legacy')return 30;
+ if(n==='heralds')return 14;
+ if(n==='heavenly cookies')return 10;
+ if(n==='how to bake your dragon')return 10;
+ if(n==='season switcher')return 9;
+ if(n==='persistent memory')return 7;
+ if(/permanent upgrade slot/.test(n))return Math.max(4,10-slotNames.indexOf(u.name));
+ if(/synergies vol|kitten angels|unshackled|sugar baking|sugar crystal cookies|sugar aging process|elder spice|sacrilegious corruption|wrinkly cookies|heavenly key/.test(n))return 7;
+ if(/starter kit|starter kitchen|divine discount|divine sales|divine bakeries|box of |tin of |milk|power clicks|aura|heavenly chip/.test(n))return 5;
+ if(/heavenly luck|lasting fortune|decisive fate|lucky digit|lucky number|lucky payout|golden switch/.test(n))return 3;
+ if(/wallpaper|dairy selection|sound|label printer|accounting|checklist|background|music|wrapping paper/.test(n))return .02;
+ if(/game is closed|offline|while the game is closed/.test(d))return .15;
+ if(/production|cps|cookie production|more powerful|cheaper|multiplier|sugar lump|research|prestige level/.test(d))return 3;
+ return .4; // unknown effects get low priority, not invented numerical returns
+}
+function celestialGraph(future=false){
+ const nodes=new Map(), owned=new Set();
+ for(const u of Object.values(G.UpgradesById||{})){if(!u||u.pool!=='prestige')continue;if(u.bought)owned.add(u.name);
+  const parents=Array.isArray(u.parents)?u.parents.map(p=>typeof p==='string'?p:typeof p==='number'?G.UpgradesById[p]?.name:p?.name):[];
+  if(u.name!=='Legacy'&&!parents.length&&G.Upgrades.Legacy)parents.push('Legacy');
+  let visible=true;if(typeof u.showIf==='function'){if(future)visible=false;else try{visible=!!u.showIf.call(u);}catch{visible=false;}}
+  const cost=Number(u.getPrice?.()??u.basePrice);if(!Number.isFinite(cost)||cost<0)continue;
+  nodes.set(u.name,{name:u.name,cost,parents,visible,utility:celestialUtility(u),id:u.id});
+ }return {nodes,owned};
+}
+function celestialClosure(target,graph,have){const order=[], visiting=new Set(), done=new Set(have);
+ function visit(n){if(done.has(n))return true;if(visiting.has(n))return false;const x=graph.nodes.get(n);if(!x||!x.visible)return false;visiting.add(n);for(const p of x.parents){if(!p||!visit(p))return false;}visiting.delete(n);done.add(n);order.push(x);return true;}
+ return visit(target)?order:null;
+}
+function celestialPlan(graph,budget,depth=5,width=18){
+ budget=ascNum(budget);const targets=[...graph.nodes.values()].filter(n=>n.visible&&!graph.owned.has(n.name));
+ const initial={route:[],cost:0,score:0,have:new Set(graph.owned)};let beam=[initial],best=initial,count=0;
+ const better=(a,b)=>a.score>b.score+1e-8||(Math.abs(a.score-b.score)<1e-8&&a.cost<b.cost);
+ for(let k=0;k<depth;k++){const next=new Map();for(const s of beam)for(const t of targets){if(s.have.has(t.name))continue;const path=celestialClosure(t.name,graph,s.have);if(!path?.length)continue;const cost=s.cost+path.reduce((v,x)=>v+x.cost,0);count++;if(cost>budget||!Number.isFinite(cost))continue;
+  const have=new Set(s.have);path.forEach(x=>have.add(x.name));const route=s.route.concat(path), score=s.score+path.reduce((v,x)=>v+x.utility,0);const a={route,cost,score,have};const key=route.map(x=>x.id).sort((a,b)=>a-b).join(',');const old=next.get(key);if(!old||better(a,old))next.set(key,a);if(better(a,best))best=a;
+ }if(!next.size)break;beam=[...next.values()].sort((a,b)=>b.score-a.score||a.cost-b.cost).slice(0,width);}
+ return {...best,count};
+}
+function celestialOptions(graph,budget){
+ const plans=[celestialPlan(graph,budget),celestialPlan(graph,budget*.75,4,12),celestialPlan(graph,budget*.5,4,12)];
+ const expanded=celestialPlan(graph,budget*1.5,5,16);ascMem.simulations+=plans.reduce((v,p)=>v+p.count,0)+expanded.count;
+ const best=plans[0];let chosen=best, goal=0;
+ const strategicLeft=[...graph.nodes.values()].some(n=>n.visible&&!graph.owned.has(n.name)&&n.utility>=3);
+ if(strategicLeft&&best.route.length&&best.score<1){chosen={route:[],cost:0,score:0,count:0};}
+ // Reserve if a near-future bundle is substantially more useful and buying now would prevent it.
+ const additions=expanded.route.filter(x=>!best.have.has(x.name));const extraScore=additions.reduce((v,x)=>v+x.utility,0);
+ if(budget>=1&&expanded.cost>budget&&extraScore>=5&&expanded.score>best.score*1.35){
+  const reserve=Math.max(0,budget-(expanded.cost-budget));const restricted=celestialPlan(graph,reserve,4,12);ascMem.simulations+=restricted.count;
+  // Buy only prerequisites/parts of the future route, or keep chips untouched.
+  if(best.route.every(x=>expanded.have.has(x.name)))chosen=best;
+  else if(restricted.route.every(x=>expanded.have.has(x.name)))chosen=restricted;
+  else chosen={route:[],cost:0,score:0,count:0};
+  goal=expanded.cost-chosen.cost;
+ }
+ if(strategicLeft&&chosen.route.length){const keep=new Set();for(const n of chosen.route.filter(n=>n.utility>=1)){const req=celestialClosure(n.name,graph,graph.owned);req?.forEach(x=>keep.add(x.name));}const route=chosen.route.filter(x=>keep.has(x.name));chosen={...chosen,route,cost:route.reduce((v,x)=>v+x.cost,0),score:route.reduce((v,x)=>v+x.utility,0)};if(goal)goal=Math.max(0,expanded.cost-chosen.cost);}
+ return {chosen,goal,plans,expanded};
+}
+function slotUtility(u){const n=u.name.toLowerCase(),d=String(u.desc||'').replace(/<[^>]*>/g,' ').toLowerCase();const price=Math.log10(Math.max(1,ascNum(u.basePrice)||ascNum(u.getPrice?.())));let score=price*.22;
+ if(/kitten/.test(n))score+=12+price*.65;
+ else if(/fortune #/.test(n))score+=8;
+ else if(/omelette|egg/.test(n))score+=2;
+ else if(/fingers|mouse|clicking/.test(n))score+=5;
+ else if(u.pool==='cookie')score+=4+Math.min(12,ascNum(u.power))/2;
+ else if(/twice as efficient|twice as powerful|production|cps/.test(d))score+=3;
+ return score;
+}
+function eligibleSlot(u){return !!(u&&u.bought&&u.unlocked&&!u.noPerm&&(u.pool===''||u.pool==='cookie'));}
+function optimizeSlots(){
+ if(!G.OnAscend||G.promptOn||G.ascensionMode===1||!Array.isArray(G.permanentUpgrades))return [];
+ if(typeof G.BuildAscendTree!=='function')throw Error('API de ranuras no disponible');
+ const candidates=Object.values(G.UpgradesById||{}).filter(eligibleSlot).sort((a,b)=>slotUtility(b)-slotUtility(a)||a.id-b.id);
+ const changes=[];for(let i=0;i<slotNames.length;i++){if(!ascHas(slotNames[i]))continue;const old=G.UpgradesById[G.permanentUpgrades[i]], used=new Set(G.permanentUpgrades.filter((_,j)=>j!==i));const candidate=candidates.find(u=>!used.has(u.id));
+  if(candidate&&candidate.id!==old?.id&&(!eligibleSlot(old)||slotUtility(candidate)>slotUtility(old)+.01)){// Same assignment as the game's Confirm button, with eligibility checks above.
+   G.permanentUpgrades[i]=candidate.id;changes.push('Ranura '+(i+1)+': '+candidate.name);
+  }
+ }if(changes.length){G.BuildAscendTree();changes.forEach(decision);}return changes;
+}
+let ascCache=null,ascCacheAt=0,ascCacheSig='',ascActionAt=0,ascWasOn=false,ascClock=Date.now(),ascLastSave=0,ascStatus='Analizando',ascBlockedPurchase=null;
+function refreshAscPlan(force=false){const on=!!G.OnAscend,budget=ascNum(G.heavenlyChips)+(on?0:ascNum(G.ascendMeterLevel));const sig=on+'|'+(G.prestige||0)+'|'+G.heavenlyChips+'|'+Object.values(G.UpgradesById||{}).filter(u=>u?.pool==='prestige'&&u.bought).length;
+ if(force||!ascCache||sig!==ascCacheSig||Date.now()-ascCacheAt>=30000){ascCache=celestialOptions(celestialGraph(!on),budget);ascCacheAt=Date.now();ascCacheSig=sig;}return ascCache;
+}
+function recoveryBias(){const recent=ascMem.history.filter(h=>h.recovered&&Number.isFinite(h.minutes)).slice(-5);if(recent.length<2)return 1;const average=recent.reduce((v,h)=>v+h.minutes,0)/recent.length;return Math.min(1.5,Math.max(.85,average/30));}
+function finishRecovery(p,recovered){ascMem.history.push({...p,recovered,minutes:p.active/60000,afterCps:ascNum(G.unbuffedCps||G.cookiesPs),afterPrestige:ascNum(G.prestige),finished:Date.now()});ascMem.history=ascMem.history.slice(-100);ascMem.pending=null;ascSave();decision('Ascensión: '+(recovered?'producción recuperada en '+ascFmt(p.active/60000)+' min':'medición interrumpida'));}
+function trackRecovery(){const now=Date.now(),dt=now-ascClock;ascClock=now;const p=ascMem.pending;if(!p||G.OnAscend||G.AscendTimer)return;if((G.resets||0)<p.resets){ascMem.pending=null;ascSave();return;}if((G.resets||0)===p.resets&&G.prestige===p.prestige)return;
+ if(!p.started){p.started=now;p.postResets=G.resets||0;p.active=0;}if(p.postResets!==(G.resets||0)){finishRecovery(p,false);return;}if(dt>0&&dt<8000)p.active+=dt;
+ const cps=ascNum(G.unbuffedCps||G.cookiesPs);p.best=Math.max(p.best||0,cps);p.streak=cps>=p.beforeCps?(p.streak||0)+1:0;if(p.streak>=3){finishRecovery(p,true);return;}if(now-ascLastSave>15000){ascLastSave=now;ascSave();}
+}
+function ascThreshold(p){const base=Math.max(c.heaven,c.autoStrategy?((G.prestige||0)===0?c.firstPrestige:Math.ceil(G.prestige*c.relativePrestige/100)):0,c.adaptive?Math.ceil((G.prestige||0)*.1):0);let target=Math.max(base,Math.ceil(base*recoveryBias()));
+ if(p?.goal>0&&p.expanded.cost>ascNum(G.heavenlyChips)+target&&p.expanded.cost<=ascNum(G.heavenlyChips)+target*1.5)target=Math.ceil(p.expanded.cost-ascNum(G.heavenlyChips));return target;
+}
+loop('Ascensión inteligente 9.4',3000,()=>{
+ const now=Date.now();trackRecovery();if(G.OnAscend){if(!ascWasOn){ascWasOn=true;ascActionAt=now;ascCache=null;ascBlockedPurchase=null;}if(G.promptOn||G.AscendTimer)return;const p=refreshAscPlan();const u=c.prestige&&p.chosen.route[0]?G.Upgrades[p.chosen.route[0].name]:null;
+  if(u&&!u.bought){if(!u.unlocked||u.getPrice()>G.heavenlyChips||typeof u.buy!=='function'){ascStatus='Compra no disponible: '+u.name;return;}if(ascBlockedPurchase===u.name){ascStatus='Compra fallida; reencarnación detenida. Revisa el diagnóstico.';return;}const chips=G.heavenlyChips;u.buy();if(!u.bought){ascBlockedPurchase=u.name;throw Error('Compra celestial no confirmada: '+u.name);}ascMem.pending?.bought?.push({name:u.name,cost:chips-G.heavenlyChips});ascSave();decision('Mejora celestial priorizada: '+u.name);ascCache=null;ascActionAt=now;return;}
+  if(c.prestige){const changes=optimizeSlots();if(changes.length){if(ascMem.pending)ascMem.pending.slots=G.permanentUpgrades.slice();ascSave();ascActionAt=now;return;}}
+  ascStatus=p.goal?'Reserva para próxima ruta: '+ascFmt(p.goal)+' chips objetivo':'Ruta terminada; '+ascFmt(G.heavenlyChips)+' chips conservados';if(c.reincarnate&&now-ascActionAt>15000){if(ascMem.pending){ascMem.pending.left=G.heavenlyChips;ascMem.pending.slots=Array.isArray(G.permanentUpgrades)?G.permanentUpgrades.slice():[];ascSave();}decision('Reencarnación tras plan celestial');G.Reincarnate(1);ascActionAt=lastAsc=now;}return;
+ }
+ if(ascWasOn){ascWasOn=false;ascCache=null;ascBlockedPurchase=null;}if(blocked())return;const p=refreshAscPlan(),target=ascThreshold(p);ascStatus='Objetivo: +'+ascFmt(target)+' prestigio; disponible: +'+ascFmt(G.ascendMeterLevel);
+ if(c.ascend&&!shadowChallenge()&&!protectRun()&&!clickCombo()&&now-lastAsc>60000&&((G.ascendMeterLevel>=target&&(!c.adaptive||!G.startDate||now-G.startDate>=c.ascMinutes*60000))||shadowRapidReady())){
+  if(ascMem.pending?.started)finishRecovery(ascMem.pending,false);backup('Antes de ascender · 9.4');ascMem.pending={t:now,resets:G.resets||0,prestige:G.prestige||0,beforeCps:Math.max(1,ascNum(G.unbuffedCps||G.cookiesPs)),earned:ascNum(G.ascendMeterLevel),active:0,bought:[],slots:[],target,planned:p.chosen.route.map(x=>x.name)};ascSave();lastAsc=now;decision('Ascensión inteligente: +'+ascFmt(G.ascendMeterLevel)+' prestigio');G.Ascend(1);
+ }
+});
+
+loop('Temporadas',10000,()=>{if(blocked()||clickCombo()||shadowChallenge())return;if(c.santa&&G.santaLevel<14&&typeof G.UpgradeSanta==='function')G.UpgradeSanta();if(c.dragon&&typeof G.UpgradeDragon==='function'&&G.dragonLevel<(G.dragonLevels?.length||5)-1&&!G.promptOn)G.UpgradeDragon();if(c.season&&G.season!==c.seasonName){const names={christmas:'A festive hat',halloween:'Ghostly biscuit',valentines:'Lovesick biscuit',easter:'Bunny biscuit',fools:'Fool\'s biscuit'};const name=c.seasonName==='christmas'?'Festive biscuit':names[c.seasonName];const u=G.Upgrades[name];if(u?.unlocked&&u.getPrice()<=budget())u.buy();}});
+// Garden: ordered parent recipes; preserve immature mutations and free tiles.
+const recipes=[['bakerWheat','bakerWheat','thumbcorn'],['bakerWheat','bakerWheat','bakeberry'],['bakerWheat','thumbcorn','cronerice'],['bakerWheat','cronerice','gildmillet'],['thumbcorn','cronerice','glovemorel'],['bakerWheat','gildmillet','clover'],['clover','clover','goldenClover'],['cronerice','gildmillet','shimmerlily'],['shimmerlily','cronerice','elderwort'],['shimmerlily','gildmillet','whiskerbloom'],['whiskerbloom','whiskerbloom','chimerose'],['whiskerbloom','chimerose','nursetulip'],['bakerWheat','bakeberry','queenbeet'],['queenbeet','queenbeet','duketater'],['queenbeet','queenbeet','juicyQueenbeet'],['elderwort','cronerice','everdaisy'],['meddleweed','meddleweed','brownMold'],['meddleweed','meddleweed','crumbspore'],['brownMold','bakerWheat','chocoroot'],['brownMold','brownMold','whiteMildew'],['whiteMildew','chocoroot','whiteChocoroot'],['crumbspore','crumbspore','doughshroom'],['crumbspore','thumbcorn','glovemorel'],['crumbspore','doughshroom','foolBolete'],['crumbspore','greenRot','wrinklegill'],['whiteMildew','gildmillet','greenRot'],['greenRot','greenRot','keenmoss'],['keenmoss','keenmoss','wardlichen'],['wardlichen','whiteMildew','ichorpuff'],['doughshroom','greenRot','shriekbulb'],['chocoroot','bakerWheat','tidygrass'],['tidygrass','elderwort','everdaisy']];
+let gardenGoal='', gardenSince=0;
+loop('Jardín 7',10000,()=>{
+ const m=mini('Farm');if(!m?.plants||blocked()||clickCombo()||shadowChallenge())return;
+ const tiles=[];for(let y=0;y<6;y++)for(let x=0;x<6;x++)if(m.isTileUnlocked(x,y))tiles.push({x,y,t:m.plot[y][x]});
+ const P=m.plants;let recipe=recipes.find(([a,b,z])=>P[a]?.unlocked&&P[b]?.unlocked&&P[z]&&!P[z].unlocked);
+ if(!recipe&&P.meddleweed&&!P.meddleweed.unlocked)recipe=[null,null,'meddleweed'];
+ const goal=recipe?.[2]||'Producción';if(goal!==gardenGoal){gardenGoal=goal;gardenSince=Date.now();decision('Jardín: objetivo '+goal);}
+ const allowed=new Set(recipe?recipe.slice(0,2):['bakeberry','bakerWheat']);
+ for(const {x,y,t} of tiles){const plant=m.plantsById[t[0]-1];if(!plant)continue;if(t[1]>=plant.mature&&(!plant.unlocked||(!recipe&&allowed.has(plant.key))||plant.key==='meddleweed'||(!allowed.has(plant.key)&&plant.unlocked)))m.harvest(x,y);}
+ if(recipe&&recipe[0]===null)return;
+ for(const {x,y} of tiles){if(m.plot[y][x][0])continue;let key;if(recipe){if(recipe[2]==='juicyQueenbeet'){if(x%3===1&&y%3===1)continue;key=recipe[0];}else{if(x%2===1)continue;key=recipe[(Math.floor(x/2)+y)%2];}}else key=P.bakeberry?.unlocked?'bakeberry':'bakerWheat';const plant=P[key];if(!plant?.unlocked||m.getCost(plant)>budget()*.08)continue;m.seedSelected=plant.id;m.clickTile(x,y);}
+});
+const tradeHistory={};
+loop('Mercado 7',60000,()=>{if(!c.stock)return;const m=mini('Bank');if(!m?.goodsById||blocked()||clickCombo())return;for(const g of Object.values(m.goodsById)){if(!g||!Number.isFinite(g.val))continue;const h=tradeHistory[g.id]||=[];h.push(g.val);if(h.length>240)h.shift();const sorted=h.slice().sort((a,b)=>a-b);const low=h.length>=15?sorted[Math.floor(h.length*.15)]:5;const high=h.length>=15?sorted[Math.floor(h.length*.85)]:80;const max=m.getGoodMaxStock(g.id);if(g.stock>0&&g.val>=Math.max(high,low+5)){const old=g.stock;m.sellGood(g.id,g.stock);if(g.stock<old)decision('Mercado: venta de '+g.name+' a '+g.val.toFixed(2));}else if(g.val<=low&&max>g.stock&&G.cookies>effective()*7200){const old=g.stock;m.buyGood(g.id,Math.max(1,Math.floor((max-g.stock)*.1)));if(g.stock>old)decision('Mercado: compra de '+g.name+' a '+g.val.toFixed(2));}}});
+function protectRun(){const m=mini('Bank');return Boolean(m&&m.profit>=8e6&&m.profit<1e7&&!G.Achievements?.['Liquid assets']?.won);}
+let comboLastCast=0, comboLastSell=0;
+const comboBuffs=()=>Object.values(G.buffs||{});
+const clickCombo=()=>comboBuffs().some(b=>b.multClick>1);
+const productionCombo=()=>comboBuffs().filter(b=>b.multCpS>1&&b.time/(G.fps||30)>=c.comboSeconds).reduce((n,b)=>n*b.multCpS,1);
+loop('Grimorio avanzado',250,()=>{
+ const m=mini('Wizard tower');if(!c.spell||!m||G.OnAscend||G.AscendTimer)return;
+ const spell=m.spells['hand of fate'];if(!spell||m.magic<m.getSpellCost(spell)||m.magic<m.magicM*c.magic/100)return;
+ if(Date.now()-comboLastCast<3000||G.shimmers.some(s=>s.type==='golden'))return;
+ if(c.combo&&(productionCombo()<c.comboMin||clickCombo()))return;
+ const fail=typeof m.getFailChance==='function'?m.getFailChance(spell):null;
+ if(fail!==null&&fail*100>c.maxFail)return; comboLastCast=Date.now(); const before=m.magic;m.castSpell(spell);
+ if(m.magic<before)decision('FtHoF lanzado · '+(fail===null?'riesgo desconocido':Math.round(fail*100)+'% fallo'));
+});
+loop('Godzamok combo',200,()=>{
+ if(!c.comboGod||!c.click||!clickCombo()||G.OnAscend||G.AscendTimer||Date.now()-comboLastSell<15000)return;
+ const m=mini('Temple');if(!m||typeof m.hasGod!=='function'&&typeof G.hasGod!=='function')return;
+ if(!(G.hasGod?.('ruin')||m.hasGod?.('ruin')))return;
+ const total=Math.max(1,G.cookiesPs/(G.globalCpsMult||1));
+ const options=G.ObjectsById.filter(b=>b.id<4&&b.amount>20&&typeof b.sell==='function').sort((a,b)=>(a.storedCps||0)-(b.storedCps||0));
+ let left=c.comboSell,loss=0;for(const b of options){const n=Math.min(left,b.amount-20);const delta=n*Math.max(0,b.storedCps||b.baseCps||0);if(n>0&&loss+delta<=total*c.comboLoss/100){b.sell(n);loss+=delta;left-=n;}}
+ if(left<c.comboSell){comboLastSell=Date.now();decision('Godzamok: '+(c.comboSell-left)+' edificios vendidos');}
+});
+loop('Panteón',5000,()=>{const m=mini('Temple');if(c.pantheon&&m&&!G.OnAscend&&m.swaps>0){const keys=['ruin','mother','ages'];for(let slot=0;slot<3;slot++){const god=m.gods?.[keys[slot]];if(god&&m.slot[slot]!==god.id&&typeof m.slotGod==='function'){m.slotGod(god,slot);break;}}}});
+
+// Autonomous priorities and achievement tracking. Never grant achievements directly.
+let achievementCount=G.AchievementsOwned||0, achievementTarget='Progresión natural', lastSeasonChange=0;
+const stockHistory={};
+const allAchievements=()=>Object.values(G.Achievements||{}).filter(a=>a&&typeof a==='object');
+let knownWon=new Set(allAchievements().filter(a=>a.won).map(a=>a.name));
+let previousBuffs=new Set(), previousSeason=G.season, previousPrestige=G.prestige;
+loop('Decisiones',500,()=>{
+ const active=comboBuffs().filter(b=>b.multCpS>1||b.multClick>1).map(b=>b.name||b.id);
+ const fresh=active.filter(n=>!previousBuffs.has(n));
+ if(fresh.length)decision((active.length>1?'Combo activo: ':'Bonificación: ')+active.join(' + '));
+ previousBuffs=new Set(active);
+ if(clickCombo())setFocus('Combo','multiplicador de clic activo');
+ else if(Date.now()>=focusUntil)setFocus('Crecimiento','inversión y producción');
+ if(G.season!==previousSeason){previousSeason=G.season;decision('Temporada activa: '+(G.season||'normal'));}
+ if(G.prestige!==previousPrestige){previousPrestige=G.prestige;decision('Prestigio actual: '+G.prestige);}
+ for(const a of allAchievements())if(a.won&&!knownWon.has(a.name)){knownWon.add(a.name);decision('Logro conseguido: '+a.name);}
+});
+loop('Piloto automático',10000,()=>{
+ if(G.OnAscend||G.AscendTimer)return;
+ profile(); const advanced=stage==='Avanzada'||stage==='Endgame';
+ c.comboSell=advanced?100:20;c.comboLoss=advanced?3:1;c.magic=advanced?75:90;c.comboSeconds=advanced?5:8;c.maxFail=advanced?25:20;
+ c.levelReserve=(G.Objects['Farm']?.level>=9&&G.Objects['Bank']?.level>=1&&G.Objects['Temple']?.level>=1&&G.Objects['Wizard tower']?.level>=1)?100:0;
+ c.relativePrestige=advanced?10:20;c.ascMinutes=advanced?60:120;
+ const seasons=['christmas','valentines','easter','halloween','fools'];
+ if(!lastSeasonChange)lastSeasonChange=Date.now();
+ if(Date.now()-lastSeasonChange>3600000){c.seasonName=seasons[(seasons.indexOf(c.seasonName)+1)%seasons.length];lastSeasonChange=Date.now();decision('Objetivo de temporada: '+c.seasonName);}
+ const m=mini('Bank');if(m?.goodsById){for(const g of m.goodsById){const a=stockHistory[g.id]||=[];a.push(g.val);if(a.length>360)a.shift();}const all=Object.values(stockHistory).filter(a=>a.length>12).flat().sort((a,b)=>a-b);if(all.length){c.stockLow=Math.max(1,all[Math.floor(all.length*.15)]);c.stockHigh=Math.max(c.stockLow+5,all[Math.floor(all.length*.85)]);}}
+});
+loop('Logros',7000,()=>{
+ if(blocked())return;
+ const count=G.AchievementsOwned||0;if(count>achievementCount)log('Logros nuevos: +'+(count-achievementCount));achievementCount=count;
+ const candidates=[];
+ for(const b of G.ObjectsById){for(const a of Object.values(b.tieredAchievs||{})){if(!a||a.won||a.tier==null)continue;const n=G.Tiers?.[a.tier]?.achievUnlock;if(!Number.isFinite(n)||n<=b.amount||n-b.amount>10)continue;const cost=bulkCost(b,n-b.amount);if(cost<=budget()*activePolicy().achievement)candidates.push({b,n,cost});}}
+ candidates.sort((a,b)=>a.cost-b.cost);const next=candidates[0];
+ if(next&&!clickCombo()){achievementTarget=next.b.name+' '+next.n;setFocus('Logros','objetivo asequible: '+achievementTarget);focusUntil=Date.now()+2500;const old=next.b.amount;next.b.buy(next.n-next.b.amount);if(next.b.amount>old)decision('Compra para logro: '+achievementTarget+' (+'+(next.b.amount-old)+')');}else achievementTarget='Producción, compras y eventos';
+ const priority=['Farm','Wizard tower','Temple','Bank'];for(const name of priority){const b=G.Objects[name];if(b?.amount>0&&b.level<1&&G.lumps>=1){b.levelUp();break;}}
+});
+
+// 9.5 Shadow achievement module: observe real state, use native actions, never grant achievements.
+const shadowKey='cb95-shadow-v1';
+let shadowMem={events:[],goal:'auto',rapid:false};
+try{const saved=JSON.parse(localStorage.getItem(shadowKey)||'null');if(saved&&Array.isArray(saved.events)){shadowMem.events=saved.events.slice(-250);if(['auto','never','speed','normal','hardcore'].includes(saved.goal))shadowMem.goal=saved.goal;shadowMem.rapid=saved.rapid===true;}}catch{}
+const shadowSave=()=>{try{localStorage.setItem(shadowKey,JSON.stringify(shadowMem));}catch(e){window.CBDiagnostics?.record('Memoria logros turbios',e);}};
+const shadowWon=n=>!!G.Achievements?.[n]?.won;
+const shadowExists=n=>!!G.Achievements?.[n];
+const shadowPending=n=>shadowExists(n)&&!shadowWon(n);
+const shadowEvent=(type,message)=>{shadowMem.events.push({t:Date.now(),type,message});shadowMem.events=shadowMem.events.slice(-250);shadowSave();decision('Turbios: '+message);};
+let shadowLastCast=0,shadowHoldStart=0,shadowHoldCount=0,shadowNameTried=false,shadowStatus='Vigilancia activa';
+let shadowKnown=new Set(Object.values(G.Achievements||{}).filter(a=>a.pool==='shadow'&&a.won).map(a=>a.name));
+const shadowEligible=()=>Number(G.resets||0)===0||Number(G.ascensionMode)===1;
+function shadowGoal(){if(!shadowEligible())return 'normal';const goal=shadowMem.goal;if(goal==='normal')return 'normal';if(goal==='hardcore')return shadowPending('Hardcore')?'hardcore':'normal';if(goal==='speed')return ['Speed baking I','Speed baking II','Speed baking III'].some(shadowPending)?'speed':'normal';if(goal==='never')return shadowPending('True Neverclick')&&Number(G.cookieClicks)===0?'never':'normal';if(shadowPending('True Neverclick')&&Number(G.cookieClicks)===0&&Number(G.cookiesEarned)<1e6)return 'never';if(['Speed baking I','Speed baking II','Speed baking III'].some(shadowPending)&&Number(G.cookiesEarned)<1e6&&Date.now()-Number(G.startDate||0)<35*60000)return 'speed';return 'normal';}
+const shadowNoClick=()=>shadowGoal()==='never';
+const shadowNoUpgrade=()=>shadowGoal()==='hardcore';
+const shadowChallenge=()=>shadowNoClick()||shadowNoUpgrade()||(shadowGoal()==='speed'&&Number(G.cookiesEarned)<1e6&&Date.now()-Number(G.startDate||0)<35*60000);
+function shadowGoldenHold(){if(!shadowPending('Four-leaf cookie')||shadowChallenge())return false;const gs=(G.shimmers||[]).filter(s=>s.type==='golden');const n=gs.length;if(n<2){shadowHoldStart=0;shadowHoldCount=0;return false;}if(n!==shadowHoldCount){shadowHoldCount=n;shadowHoldStart=Date.now();}if(n>=4)return Date.now()-shadowHoldStart<1500;const m=mini('Wizard tower'), spell=m?.spells?.['hand of fate'];if(n===3&&spell&&typeof m.getSpellCost==='function'&&typeof m.castSpell==='function'&&m.magic>=m.getSpellCost(spell)&&Date.now()-shadowLastCast>5000){shadowLastCast=Date.now();m.castSpell(spell);shadowEvent('oportunidad','Cuatro doradas: hechizo ante 3 galletas presentes');return true;}return !!spell&&Date.now()-shadowHoldStart<1800;}
+function shadowRapidReady(){return shadowMem.rapid&&shadowPending('Endless cycle')&&!shadowChallenge()&&!ascMem.pending&&Number(G.ascendMeterLevel)>=1&&Number(G.resets||0)>0&&!clickCombo();}
+function shadowWatch(){if(blocked())return;for(const a of allAchievements())if(a.pool==='shadow'&&a.won&&!shadowKnown.has(a.name)){shadowKnown.add(a.name);shadowEvent('logro',a.name+' conseguido por el juego');}
+ if(shadowPending('Last Chance to See')){for(const w of G.wrinklers||[])if(w.type===1&&w.phase===2&&w.hp>0){w.hp=0;shadowEvent('oportunidad','Arrugador brillante detectado y recogido');}}
+ if(shadowPending('All-natural cane sugar')&&G.canLumps?.()&&Number(G.lumpCurrentType)===2&&Date.now()-G.lumpT>=G.lumpRipeAge&&typeof G.clickLump==='function'){G.clickLump();shadowEvent('oportunidad','Terrón dorado maduro recogido');}
+ if(!shadowNameTried&&shadowPending('God complex')&&typeof G.bakeryNameSet==='function'&&!shadowChallenge()){shadowNameTried=true;const original=String(G.bakeryName||'');if(original&&original!=='Orteil'){try{G.bakeryNameSet('Orteil');}finally{G.bakeryNameSet(original);}shadowEvent('acción','Nombre temporal Orteil; nombre original restaurado');}}
+ const total=Number(G.cookiesReset||0)+Number(G.cookiesEarned||0);if(shadowPending('When the cookies ascend just right')&&total===1e12&&!shadowChallenge()&&c.ascend&&Number(G.ascendMeterLevel)>0){backup('Logro de ascensión exacta');shadowEvent('oportunidad','Total exacto de un billón; solicitando ascensión');G.Ascend(1);return;}
+ shadowStatus=({never:'Desafío sin clics: recoge doradas y compra edificios',speed:'Desafío de velocidad',hardcore:'Desafío sin mejoras',normal:'Crecimiento y vigilancia de oportunidades'})[shadowGoal()];}
+loop('Logros turbios 9.5',250,shadowWatch);
+
+// Resource priorities and actual completion inventory.
+loop('Terrones 7',15000,()=>{if(blocked()||clickCombo()||G.lumps<1)return;const names=['Farm','Wizard tower','Temple','Bank'];let b=names.map(n=>G.Objects[n]).find(x=>x?.amount>0&&x.level<1);if(!b&&G.Objects.Farm?.amount>0&&G.Objects.Farm.level<9)b=G.Objects.Farm;if(!b&&G.lumps>100)b=G.ObjectsById.filter(x=>x.amount>0&&x.level<10).sort((a,b)=>a.level-b.level)[0];if(b&&G.lumps>=b.level+1){const old=b.level;b.levelUp();if(b.level>old)decision('Terrones: '+b.name+' nivel '+b.level);}});
+let catalog={total:0,won:0,shadow:0,shadowWon:0};
+loop('Catálogo',5000,()=>{const a=allAchievements();catalog={total:a.length,won:a.filter(x=>x.won).length,shadow:a.filter(x=>x.pool==='shadow').length,shadowWon:a.filter(x=>x.pool==='shadow'&&x.won).length};});
+loop('Informe diario',60000,()=>{const key='cb7-daily';let days={};try{days=JSON.parse(localStorage.getItem(key)||'{}');}catch{}const day=new Date().toLocaleDateString('sv-SE');days[day]={t:Date.now(),cps:G.cookiesPs,prestige:G.prestige,achievements:catalog.won};const entries=Object.entries(days).slice(-60);localStorage.setItem(key,JSON.stringify(Object.fromEntries(entries)));});
+// Contextual bandit: learn which economic policy works in each stage.
+const aiPolicies=[{name:'Crecimiento rápido',h:0.5,achievement:0.10},{name:'Inversión a largo plazo',h:2,achievement:0.20},{name:'Caza de logros',h:1,achievement:0.55}];
+// Evolution operates on bounded numeric policies, never executable strings.
+const evoKey='cb8-evolution-v1';
+let evo={stages:{},rng:{},history:[]};
+try{const x=JSON.parse(localStorage.getItem(evoKey)||'null');if(x?.stages&&x?.rng&&Array.isArray(x.history))evo=x;}catch{}
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const rngSave=()=>{try{localStorage.setItem(evoKey,JSON.stringify(evo));}catch{log('IA evolutiva: almacenamiento no disponible');}};
+function recordRng(shimmer,prior,before){const names=Object.keys(G.buffs||{}).filter(n=>!prior.has(n));const key=shimmer.type+': '+(names.join(' + ')||(G.cookies>before?'recompensa directa':'sin nuevo efecto observable'));const r=evo.rng[key]||={n:0,sum:0};r.n++;r.sum+=Math.max(0,G.cookies-before);}
+function population(st){return evo.stages[st]||=( {generation:0,next:3,rows:aiPolicies.map((p,i)=>({...p,id:i,wait:120,n:0,mean:0}))} );}
+let evoId=0;
+function activePolicy(){return population(stage).rows.find(p=>p.id===evoId)||population(stage).rows[0];}
+function chooseEvo(st){const pop=population(st), rows=pop.rows;const champion=review.champions[st];if(champion!=null&&review.turn++%4!==0){const p=rows.find(x=>x.id===champion);if(p)return p;}const fresh=rows.find(p=>p.n===0);if(fresh)return fresh;const total=rows.reduce((n,p)=>n+p.n,0);return [...rows].sort((a,b)=>(b.mean+.35*Math.sqrt(2*Math.log(total)/b.n))-(a.mean+.35*Math.sqrt(2*Math.log(total)/a.n)))[0];}
+function evolve(st){const pop=population(st);if(pop.rows.some(p=>p.n<2))return;const total=pop.rows.reduce((n,p)=>n+p.n,0);if(total<6+pop.generation*2)return;const ranked=[...pop.rows].sort((a,b)=>b.mean-a.mean);const a=ranked[0],b=ranked[1];const jitter=()=>.8+Math.random()*.4;const id=pop.next++;const child={id,name:'Evolutiva '+id,h:clamp((a.h+b.h)/2*jitter(),.25,3),achievement:clamp((a.achievement+b.achievement)/2*jitter(),.05,.65),wait:clamp((a.wait+b.wait)/2*jitter(),15,180),n:0,mean:0};if(pop.rows.length>=8){const worst=ranked.findLast(p=>p.id>=3);if(!worst)return;pop.rows=pop.rows.filter(p=>p.id!==worst.id);}pop.rows.push(child);pop.generation++;decision('IA evolución · nueva política '+id+' · generación '+pop.generation);}
+const aiKey='cb7-ai-v1';let aiMemory={};try{const x=JSON.parse(localStorage.getItem(aiKey)||'{}');if(x&&typeof x==='object'&&!Array.isArray(x))aiMemory=x;}catch{}
+let aiArm=0,aiTrial=null;
+
+// Observatorio 9.7: métricas locales y pruebas acotadas; no modifica el estado de Game.
+const obsKey='cb-observatory-v1';
+let obs={samples:[],pairs:[],active:0,target:0,ab:true,stalls:[],completed:0};
+try{const p=JSON.parse(localStorage.getItem(obsKey)||'null');if(p&&Array.isArray(p.samples)&&Array.isArray(p.pairs)&&Array.isArray(p.stalls)&&Number.isFinite(p.active)&&p.active>=0){obs={...obs,...p,samples:p.samples.slice(-720),pairs:p.pairs.slice(-200),stalls:p.stalls.slice(-100)};}}catch{}
+function obsSave(){try{localStorage.setItem(obsKey,JSON.stringify(obs));}catch{}}
+let obsClock=Date.now(),obsSampleAt=obs.active,obsLastStall=obs.active-900000,obsPair=null,obsReplan=false,obsSimulation=[],obsSimulationAt=0;
+function obsAbort(){obsPair=null;}
+function obsCompare(){const horizon=Math.max(120,Math.min(3600,profile().horizon*60));const snap=modelSnapshot();obsSimulation=obsRank(population(stage).rows.filter(validPolicy),snap,horizon,modelScore);obsSimulationAt=Date.now();return obsSimulation;}
+function obsSelect(st){
+ const rows=population(st).rows.filter(validPolicy);
+ if(!obs.ab||review.rollback[st]){obsAbort();return chooseEvo(st);}
+ if(obsPair){const wanted=rows.find(p=>p.id===obsPair.order[obsPair.index]);if(obsPair.stage===st&&wanted)return wanted;obsAbort();}
+ if(rows.length>=2&&(obsReplan||obs.completed%4===0)){
+  const a=rows.find(p=>p.id===review.champions[st])||rows.find(p=>p.id===evoId)||rows[0];
+  const ranks=obsReplan?obsCompare():[];
+  const b=rows.find(p=>p.id!==a.id&&p.id===ranks.find(x=>x.id!==a.id)?.id)||rows.filter(p=>p.id!==a.id).sort((x,y)=>x.n-y.n||x.id-y.id)[0];
+  if(b){obsReplan=false;obsPair={stage:st,a:a.id,b:b.id,aName:a.name,bName:b.name,order:Math.random()<.5?[a.id,b.id]:[b.id,a.id],index:0};return rows.find(p=>p.id===obsPair.order[0]);}
+ }
+ return chooseEvo(st);
+}
+function obsComplete(st,p,reward){
+ obs.completed=(Number.isFinite(obs.completed)?obs.completed:0)+1;
+ if(obsPair){if(obsPair.stage!==st||obsPair.order[obsPair.index]!==p.id){obsAbort();}else{
+  if(p.id===obsPair.a)obsPair.aReward=reward;else obsPair.bReward=reward;
+  obsPair.index++;if(obsPair.index===2){const result=obsPairResult(obsPair);if(result){obs.pairs.push({...result,t:Date.now()});obs.pairs=obs.pairs.slice(-200);}obsAbort();}
+ }}
+ obsSave();
+}
+function obsTick(){
+ const now=Date.now(),dt=now-obsClock;obsClock=now;if(blocked()||shadowChallenge()||dt<=0||dt>5000)return;obs.active+=dt;
+ if(obs.active-obsSampleAt<60000)return;obsSampleAt=obs.active;
+ const cps=Number(G.unbuffedCps??G.cookiesPs),cash=Number(G.cookies),earned=Number(G.cookiesEarned);
+ if(![cps,cash,earned].every(Number.isFinite)||cps<0||cash<0||earned<0)return;
+ obs.samples.push({t:now,active:obs.active,stage,resets:G.resets||0,prestige:G.prestige||0,cps,cash,earned,won:allAchievements().filter(a=>a.won).length});obs.samples=obs.samples.slice(-720);
+ if(obs.active-obsLastStall>=900000&&obsStagnation(obs.samples)){obsLastStall=obs.active;obsReplan=true;obs.stalls.push({t:now,stage,cps});obs.stalls=obs.stalls.slice(-100);decision('Observatorio: crecimiento bajo; próxima prueba comparará otra estrategia');}
+ obsSave();
+}
+loop('Observatorio',1000,obsTick);
+
+const aiHistoryKey='cb7-ai-history-v2';
+let aiHistory=[];try{const h=JSON.parse(localStorage.getItem(aiHistoryKey)||'[]');if(Array.isArray(h))aiHistory=h.filter(x=>x&&Number.isFinite(x.reward)&&Number.isFinite(x.t)).slice(-2000);}catch{}
+function aiRecord(entry){aiHistory.push(entry);aiHistory=aiHistory.slice(-2000);try{localStorage.setItem(aiHistoryKey,JSON.stringify(aiHistory));}catch{log('IA: historial no guardado');}}
+
+function aiRows(st){if(!Array.isArray(aiMemory[st])||aiMemory[st].length!==3)aiMemory[st]=aiPolicies.map(()=>({n:0,mean:0}));return aiMemory[st];}
+function aiChoose(rows){const untried=rows.findIndex(r=>!r.n);if(untried>=0)return untried;const total=rows.reduce((v,r)=>v+r.n,0);return rows.map((r,i)=>({i,v:r.mean+0.35*Math.sqrt(2*Math.log(total)/r.n)})).sort((a,b)=>b.v-a.v)[0].i;}
+function aiSnapshot(){return {t:Date.now(),stage,prestige:G.prestige||0,resets:G.resets||0,earned:G.cookiesEarned||0,cps:Math.max(1,G.unbuffedCps||G.cookiesPs||0),won:allAchievements().filter(a=>a.won).length};}
+function aiSave(){try{localStorage.setItem(aiKey,JSON.stringify(aiMemory));}catch(e){log('IA: no se pudo guardar');}}
+loop('IA adaptativa',10000,()=>{
+ if(blocked()||shadowChallenge()){aiTrial=null;obsAbort();return;}profile();const now=aiSnapshot();
+ if(!aiTrial||aiTrial.stage!==stage||aiTrial.resets!==now.resets||aiTrial.prestige!==now.prestige||now.earned<aiTrial.earned||now.t-aiTrial.t>180000){obsAbort();aiTrial=now;evoId=obsSelect(stage).id;aiArm=Math.min(evoId,2);decision('IA · '+stage+': '+activePolicy().name+' (evaluación)');return;}
+ if(now.t-aiTrial.t<120000)return;
+ const growth=Math.log(now.cps/aiTrial.cps), achievements=Math.max(0,now.won-aiTrial.won);
+ const reward=Math.max(-2,Math.min(2,growth))+0.25*Math.min(8,achievements);
+ const rows=aiRows(stage), ep=activePolicy();ep.n++;ep.mean+=(reward-ep.mean)/ep.n;if(evoId<3){const r=rows[evoId];r.n++;r.mean+=(reward-r.mean)/r.n;aiSave();}evo.history.push({t:now.t,stage,id:evoId,name:ep.name,reward,growth,achievements,policy:{h:ep.h,achievement:ep.achievement,wait:ep.wait}});evo.history=evo.history.slice(-2000);reviewObserve(stage,ep,reward);rngSave();
+ aiRecord({t:now.t,stage,arm:evoId,name:ep.name,reward,growth,achievements,seconds:(now.t-aiTrial.t)/1000,cps:now.cps});
+ decision('IA · '+ep.name+': puntuación '+reward.toFixed(2)+'; logros +'+achievements);obsComplete(stage,ep,reward);
+ evoId=obsSelect(stage).id;aiArm=Math.min(evoId,2);aiTrial=now;decision('IA · nueva estrategia: '+activePolicy().name);
+});
+
+
+// 9.0: bounded strategic program, persistent versions, review based on active time.
+const REVIEW_MS=1800000, reviewKey='cb9-review-v1';
+let review={version:0,cycles:0,simulations:0,accepted:0,rejected:0,reverted:0,elapsed:0,turn:0,champions:{},rollback:{},history:[]};
+try{const saved=JSON.parse(localStorage.getItem(reviewKey)||'null');if(saved&&Array.isArray(saved.history)&&saved.champions&&saved.rollback)Object.assign(review,saved);}catch{}
+let reviewClock=Date.now();
+const saveReview=()=>{try{localStorage.setItem(reviewKey,JSON.stringify(review));}catch{log('Revisión: memoria no guardada');}};
+function reviewEvent(message){review.history.push({t:Date.now(),stage,version:review.version,message});review.history=review.history.slice(-300);saveReview();decision('Autoevolución: '+message);}
+function validPolicy(p){return p&&Number.isFinite(p.h)&&p.h>=.25&&p.h<=3&&Number.isFinite(p.achievement)&&p.achievement>=.05&&p.achievement<=.65&&Number.isFinite(p.wait)&&p.wait>=15&&p.wait<=180;}
+// Pure, approximate building-only model. No buys, saves, or mutations of Game.
+function modelSnapshot(){return {cash:Math.max(0,budget()),rate:Math.max(.01,G.unbuffedCps||effective()),items:G.ObjectsById.map(b=>({price:Number(b.getPrice()),delta:Number(b.storedCps||b.baseCps||0)*(G.globalCpsMult||1)})).filter(b=>Number.isFinite(b.price)&&b.price>0&&Number.isFinite(b.delta)&&b.delta>0)};}
+function modelScore(p,s,horizon){let cash=s.cash,rate=s.rate,t=0;const items=s.items.map(x=>({...x})), r=Number(G.priceIncrease)||1.15;for(let i=0;i<40&&t<horizon;i++){let best=null,score=0;for(const b of items)for(const qty of [1,10,100]){const price=b.price*(r===1?qty:(Math.pow(r,qty)-1)/(r-1))+qty-1,delta=b.delta*qty;const wait=Math.max(0,price-cash)/rate;if(wait>p.wait||t+wait>=horizon)continue;const value=delta*Math.max(0,Math.min(horizon-t,p.h*horizon)-wait)-price;if(value>score){score=value;best={b,wait,qty,price,delta};}}if(!best)break;const dt=Math.max(2,best.wait);if(t+dt>horizon)break;cash+=rate*dt-best.price;t+=dt;rate+=best.delta;best.b.price*=Math.pow(r,best.qty);}return cash+rate*(horizon-t);}
+function reviewObserve(st,p,reward){const rb=review.rollback[st];if(!rb||p.id!==rb.current)return;rb.n++;rb.sum+=reward;if(rb.n>=5){if(rb.sum/rb.n<rb.baseline-.20){review.champions[st]=rb.previous;review.reverted++;review.version++;delete review.rollback[st];reviewEvent('Reversión: rendimiento observado inferior al anterior');}else{delete review.rollback[st];saveReview();}}}
+function strategicReview(){profile();refreshAscPlan(true);ascMem.reviewed++;ascSave();const pop=population(stage), rows=pop.rows.filter(validPolicy), measured=rows.filter(p=>p.n>=3).sort((a,b)=>b.mean-a.mean);review.cycles++;review.elapsed=0;
+ const incumbent=rows.find(p=>p.id===review.champions[stage])||measured[0]||rows[0];if(!incumbent){reviewEvent('Sin política válida');return;}
+ if(review.champions[stage]==null)review.champions[stage]=incumbent.id;
+ const challenger=measured.find(p=>p.id!==incumbent.id&&p.mean>incumbent.mean+.10&&incumbent.n>=3);
+ if(challenger&&!review.rollback[stage]){review.champions[stage]=challenger.id;review.rollback[stage]={current:challenger.id,previous:incumbent.id,baseline:incumbent.mean,n:0,sum:0};review.version++;review.accepted++;reviewEvent('Política '+challenger.name+' adoptada provisionalmente; se validará con cinco pruebas');}else{review.rejected++;reviewEvent('Sin mejora observada suficiente para sustituir la política actual');}
+ const base=rows.find(p=>p.id===review.champions[stage])||incumbent, snap=modelSnapshot(), horizon=Math.max(120,Math.min(3600,profile().horizon*60));
+ const baseline=modelScore(base,snap,horizon);review.simulations++;let best=null,bestScore=baseline;
+ for(const h of [.5,.75,1,1.5,2,3])for(const wait of [15,30,60,90,120,180]){const candidate={h,wait,achievement:base.achievement};if(rows.some(p=>Math.abs(p.h-h)<.001&&Math.abs(p.wait-wait)<.001&&p.achievement===candidate.achievement))continue;const score=modelScore(candidate,snap,horizon);review.simulations++;if(score>bestScore*1.005){bestScore=score;best=candidate;}}
+ if(best){if(pop.rows.length>=10){const protectedIds=new Set([0,1,2,evoId,review.champions[stage],review.rollback[stage]?.previous]);const worst=pop.rows.filter(p=>!protectedIds.has(p.id)&&p.n>=3).sort((a,b)=>a.mean-b.mean)[0];if(worst)pop.rows=pop.rows.filter(p=>p!==worst);}
+ if(pop.rows.length<10){const id=pop.next++;pop.rows.push({...best,id,name:'Revisión '+id,n:0,mean:0});pop.generation++;reviewEvent('Nueva candidata '+id+'; mejora simulada '+((bestScore/baseline-1)*100).toFixed(2)+'%, pendiente de pruebas reales');}}
+ rngSave();saveReview();}
+loop('Revisión estratégica 9',1000,()=>{const now=Date.now(),dt=now-reviewClock;reviewClock=now;if(blocked()||shadowChallenge()||dt<0||dt>5000)return;review.elapsed+=dt;if(review.elapsed>=REVIEW_MS)strategicReview();});
+loop('Memoria revisión',60000,saveReview);
+
+loop('Guardado',60000,()=>{rngSave();if(c.save)G.WriteSave();});
+const host=document.createElement('div');document.body.append(host);const root=host.attachShadow({mode:'open'});root.innerHTML=`<style>:host{position:fixed;right:16px;top:65px;z-index:2147483647;font:13px system-ui;color:#e8e7f2}*{box-sizing:border-box}main{width:min(365px,90vw);background:#171923;border:1px solid #36384b;border-radius:16px;box-shadow:0 16px 60px #0009;overflow:hidden}header{padding:16px;background:#222438;display:flex;align-items:center;gap:8px}strong{font-size:17px;flex:1}button{background:#34354c;color:#eee;border:0;border-radius:8px;padding:8px;cursor:pointer}button:hover{background:#51536d}section{max-height:65vh;overflow:auto;padding:12px}details{background:#202230;border-radius:10px;margin:8px 0;padding:10px}summary{cursor:pointer;font-weight:650;color:#c4b5fd}label{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:10px 0}input[type=checkbox]{appearance:none;width:34px;height:19px;border-radius:20px;background:#505166;position:relative;cursor:pointer}input[type=checkbox]:checked{background:#55b995}input[type=checkbox]:before{content:'';position:absolute;width:13px;height:13px;top:3px;left:3px;background:white;border-radius:50%}input:checked:before{left:18px}input[type=range]{width:115px;accent-color:#a78bfa}select{background:#34354c;color:white;border:0;padding:5px;border-radius:5px}small{color:#a5a8ba}#stats{padding:10px;background:#292b3d;border-radius:9px;line-height:1.7}footer{padding:10px;display:flex;gap:8px}pre{white-space:pre-wrap;font:11px monospace;color:#a5a8ba}</style><main><header><strong>🍪 CookieBot 9.7 · Observatorio</strong><button id="pause">Pausar</button><button id="fold">−</button></header><section id="body"><div id="stats"></div><div id="controls"></div><details id="aiDetails"><summary>🧠 Aprendizaje de la IA</summary><div id="aiStatus" style="margin:10px 0;line-height:1.6"></div><label>Etapa <select id="aiFilter"><option value="auto">Actual</option><option>Inicio</option><option>Desarrollo</option><option>Avanzada</option><option>Endgame</option></select></label><div id="aiScores"></div><details open><summary>Evolución y RNG</summary><pre id="evoStats" style="max-height:260px;overflow:auto"></pre></details><div id="aiGraph" style="margin:10px 0"></div><small>Recompensa de cada evaluación (no es un porcentaje de inteligencia).</small><pre id="aiHistory" style="max-height:160px;overflow:auto"></pre><button id="aiExport">Exportar aprendizaje</button></details><details id="reviewDetails"><summary>Autoactualización estratégica</summary><pre id="reviewStatus"></pre><pre id="reviewLog" style="max-height:180px;overflow:auto"></pre><button id="reviewExport">Exportar revisión</button></details><div id="decisionBox" style="margin:10px 0;padding:10px;background:#242638;border-radius:9px;border-left:3px solid #a78bfa"><strong style="font-size:13px">Última decisión</strong><p id="latest" style="margin:6px 0;line-height:1.5"></p><details open><summary>Historial importante</summary><pre id="decisions" style="max-height:190px;overflow:auto"></pre></details></div><details><summary>Registro técnico</summary><pre id="logs"></pre></details></section><footer><button id="reset">Detener bot</button><button id="close">Cerrar bot</button></footer></main>`;
+const $=id=>root.getElementById(id);const groups=[['Estrategia adaptativa',[['autoStrategy','Adaptar estrategia automáticamente'],['smartBank','Reserva dinámica para Lucky'],['firstPrestige','Primer prestigio objetivo',1,1000],['relativePrestige','Aumento de prestigio objetivo %',1,100],['maxFail','Riesgo máximo de fallo %',0,100],['horizon','Horizonte (min)',5,180],['combo','Priorizar combos de magia'],['comboMin','Multiplicador CPS mínimo',2,30],['comboSeconds','Segundos restantes mínimos',3,30],['comboBoost','Clics rápidos durante combos'],['comboGod','Godzamok: vender edificios'],['comboSell','Máximo edificios vendidos',1,100],['comboLoss','Pérdida CPS estimada máxima %',1,5],['adaptive','Prestigio relativo y duración mínima'],['ascMinutes','Duración mínima run (min)',5,720]]],['Producción',[['click','Clic automático'],['rate','Clics / segundo',1,50],['golden','Doradas y renos'],['build','Edificios'],['upgrade','Mejoras'],['reserve','Reserva de galletas %',0,90]]],['Recursos',[['lumps','Terrones maduros'],['wrinklers','Wrinklers normales'],['wrinkle','Espera equivalente (min)',1,120],['level','Subir edificios de nivel'],['levelReserve','Reserva de terrones',0,100]]],['Prestigio',[['ascend','Ascender automáticamente'],['heaven','Prestigio mínimo',1,10000],['prestige','Comprar mejoras celestiales'],['reincarnate','Reencarnar automáticamente']]],['Eventos',[['santa','Mejorar Santa'],['dragon','Dragón (niveles iniciales)'],['season','Cambiar temporada'],['seasonName','Temporada',['christmas','halloween','valentines','easter','fools']]]],['Jardín',[['garden','Plantar semilla elegida'],['harvest','Cosechar plantas maduras'],['plant','ID de semilla',0,33],['soil','ID de suelo',0,4]]],['Mercado',[['stock','Comprar barato / vender caro'],['stockLow','Precio de compra',1,50],['stockHigh','Precio de venta',51,200]]],['Magia y panteón',[['spell','Hechizo Hand of Fate'],['magic','Magia mínima %',20,100],['pantheon','Colocar dios'],['god','ID de dios',0,10],['slot','Ranura (0–2)',0,2]]],['Sistema',[['save','Guardado automático']]]];
+$('controls').textContent='Piloto automático: todas las decisiones se toman sin configuración manual.';
+function renderAI(){
+ const d=$('aiDetails');if(!d.open)return;
+ const st=$('aiFilter').value==='auto'?stage:$('aiFilter').value;
+ const pop=population(st);$('evoStats').textContent=`Generación ${pop.generation} · ${pop.rows.length} políticas\n`+pop.rows.map(p=>`${p.name}: ${p.n} pruebas · ${p.n?p.mean.toFixed(3):"sin datos"} · horizonte ×${p.h.toFixed(2)} · logros ${Math.round(p.achievement*100)}% · espera ${Math.round(p.wait)}s`).join("\n")+"\n\nRNG observado (no predicción):\n"+Object.entries(evo.rng).sort((a,b)=>b[1].n-a[1].n).slice(0,15).map(([k,v])=>`${k}: ${v.n} eventos`).join("\n");const rows=aiRows(st), total=evo.history.length;
+ const elapsed=aiTrial?Math.min(120,Math.max(0,Math.floor((Date.now()-aiTrial.t)/1000))):0;
+ $('aiStatus').textContent=`${running?'Aprendiendo':'En pausa'} · ${stage} · ${activePolicy().name} · ${elapsed}/120 s de evaluación · ${total} evaluaciones acumuladas`;
+ const scores=$('aiScores');scores.replaceChildren();
+ rows.forEach((r,i)=>{const line=document.createElement('div');line.style.cssText='margin:10px 0;line-height:1.5';line.textContent=aiPolicies[i].name+' · '+r.n+' pruebas · '+(r.n?r.mean.toFixed(3):'sin datos');const bar=document.createElement('div');bar.style.cssText='height:7px;background:#38394d;border-radius:6px;overflow:hidden';const fill=document.createElement('div');fill.style.cssText='height:100%;background:#a78bfa;width:'+ (r.n?Math.min(100,Math.max(0,(r.mean+2)/6*100)):0)+'%';bar.append(fill);line.append(bar);scores.append(line);});
+ const entries=aiHistory.filter(x=>x.stage===st);const recent=entries.slice(-60);const graph=$('aiGraph');graph.replaceChildren();
+ if(recent.length){const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox','0 0 300 100');svg.style.width='100%';const axis=document.createElementNS(ns,'line');for(const [k,v] of Object.entries({x1:5,x2:295,y1:65,y2:65,stroke:'#60647b'}))axis.setAttribute(k,v);svg.append(axis);const path=document.createElementNS(ns,'polyline');path.setAttribute('points',recent.map((x,i)=>`${5+290*i/Math.max(1,recent.length-1)},${95-(Math.max(-2,Math.min(4,x.reward))+2)*15}`).join(' '));path.setAttribute('fill','none');path.setAttribute('stroke','#a78bfa');path.setAttribute('stroke-width','2');svg.append(path);graph.append(svg);}else graph.textContent='Todavía no hay evaluaciones registradas en esta etapa.';
+ $('aiHistory').textContent=entries.slice(-20).reverse().map(x=>new Date(x.t).toLocaleString()+' · '+(x.name||aiPolicies[x.arm]?.name||'?')+' · '+x.reward.toFixed(2)+' · logros +'+x.achievements).join('\n');
+}
+function renderReview(){const remaining=Math.max(0,Math.ceil((REVIEW_MS-review.elapsed)/1000));$('reviewStatus').textContent=`Próxima revisión: ${Math.floor(remaining/60)}:${String(remaining%60).padStart(2,'0')}\nVersión estratégica: 9.5.${review.version}\nRevisiones: ${review.cycles} · Simulaciones: ${review.simulations}\nAceptadas: ${review.accepted} · Sin mejora: ${review.rejected} · Reversiones: ${review.reverted}\nPolítica activa: ${activePolicy().name}`;$('reviewLog').textContent=review.history.slice(-15).reverse().map(x=>new Date(x.t).toLocaleString()+' · '+x.message).join('\n');}timers.push(setInterval(()=>safe("Panel revisión",renderReview),1000));renderReview();$('reviewExport').onclick=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify({review,evolution:evo},null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='CookieBot-revision.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+$('aiDetails').addEventListener('toggle',renderAI);$('aiFilter').onchange=renderAI;timers.push(setInterval(()=>safe("Panel IA",renderAI),2000));
+$('aiExport').onclick=()=>{const url=URL.createObjectURL(new Blob([JSON.stringify({memory:aiMemory,history:aiHistory,evolution:evo,review},null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='CookieBot-aprendizaje.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+
+// Celestial panel uses textContent for all game-derived strings.
+const ascPanel=document.createElement('details');ascPanel.id='cbCelestial';ascPanel.innerHTML='<summary>Ascensiones · planificación inteligente 9.4</summary><pre id="cbAscStatus" style="max-height:280px;overflow:auto"></pre><details><summary>Rutas simuladas</summary><pre id="cbAscRoutes" style="max-height:220px;overflow:auto"></pre></details><details><summary>Ranuras permanentes</summary><pre id="cbAscSlots"></pre></details><details><summary>Aprendizaje entre ascensiones</summary><pre id="cbAscHistory" style="max-height:220px;overflow:auto"></pre></details><button id="cbAscExport">Exportar ascensiones</button>';
+$('body').insertBefore(ascPanel,$('decisionBox'));
+function renderAsc(){const p=ascCache, budget=ascNum(G.heavenlyChips)+(G.OnAscend?0:ascNum(G.ascendMeterLevel));$('cbAscStatus').textContent=ascStatus+'\nChips actuales: '+ascFmt(G.heavenlyChips)+'\nPresupuesto si asciende: '+ascFmt(budget)+'\nCoste ruta elegida: '+ascFmt(p?.chosen.cost||0)+'\nReserva prevista tras compras: '+ascFmt(Math.max(0,budget-(p?.chosen.cost||0)))+'\nRutas evaluadas: '+ascFmt(ascMem.simulations)+'\nFactor recuperación: '+recoveryBias().toFixed(2)+'\n'+(p?.chosen.route.length?p.chosen.route.map((x,i)=>(i+1)+'. '+x.name+' · '+ascFmt(x.cost)).join('\n'):'Sin compra prevista');
+ $('cbAscRoutes').textContent=p?[...p.plans,p.expanded].map((r,i)=>['100% presupuesto','75% presupuesto','50% presupuesto','150% presupuesto (futura)'][i]+': '+ascFmt(r.cost)+' HC · utilidad '+r.score.toFixed(2)+'\n'+r.route.map(x=>x.name).join(' → ')).join('\n\n'):'Pendiente de planificación';
+ $('cbAscSlots').textContent=slotNames.map((n,i)=>n+': '+(!ascHas(n)?'Bloqueada':G.UpgradesById[G.permanentUpgrades?.[i]]?.name||'Vacía')).join('\n');
+ const pending=ascMem.pending;$('cbAscHistory').textContent=(pending?'Seguimiento activo: '+ascFmt(pending.active/60000)+' min; objetivo '+ascFmt(pending.beforeCps)+' CPS\n':'')+'Ascensiones registradas: '+ascMem.history.length+'\n'+ascMem.history.slice(-10).reverse().map(h=>new Date(h.t).toLocaleString()+' · '+(h.recovered?'Recuperada':'Interrumpida')+' · '+ascFmt(h.minutes)+' min activos · '+ascFmt(h.earned)+' prestigio · '+h.bought.length+' mejoras').join('\n');}
+loop('Panel celestial',2000,renderAsc);renderAsc();$('cbAscExport').onclick=()=>{ascSave();const u=URL.createObjectURL(new Blob([JSON.stringify({version:'9.4',memory:ascMem},null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=u;a.download='CookieBot-ascensiones.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);};
+
+const shadowPanel=document.createElement('details');shadowPanel.id='cbShadow';shadowPanel.innerHTML='<summary>Logros turbios · oportunidades 9.5</summary><pre id="cbShadowStatus"></pre><label>Desafío <select id="cbShadowGoal"><option value="auto">Automático</option><option value="never">True Neverclick</option><option value="speed">Speed baking</option><option value="hardcore">Hardcore (normal)</option><option value="normal">Sin desafío</option></select></label><label>Ascensiones rápidas (Endless cycle) <input id="cbShadowRapid" type="checkbox"></label><pre id="cbShadowList" style="max-height:350px;overflow:auto"></pre><details><summary>Últimas oportunidades</summary><pre id="cbShadowEvents"></pre></details><button id="cbShadowCopy">Copiar informe</button>';
+$('body').insertBefore(shadowPanel,$('decisionBox'));
+$('cbShadowGoal').value=shadowMem.goal;$('cbShadowGoal').onchange=()=>{shadowMem.goal=$('cbShadowGoal').value;aiTrial=null;shadowSave();};$('cbShadowRapid').checked=shadowMem.rapid;$('cbShadowRapid').onchange=()=>{shadowMem.rapid=$('cbShadowRapid').checked;shadowSave();};
+function shadowRows(){const notes={'Seven horseshoes':'Recogida de doradas · '+(G.goldenClicks||0)+'/27777 (contador del juego)','Endless cycle':'Ascensiones · '+(G.resets||0)+'/1000','Just plain lucky':'Evento pasivo aleatorio','Last Chance to See':'Vigilancia y recogida de arrugador brillante','All-natural cane sugar':'Recogida de terrón dorado maduro','Four-leaf cookie':'Vigilancia de doradas simultáneas; intento condicionado','So much to do so much to see':'Antigüedad real de la partida','True Neverclick':'Desafío sin clics; requiere partida inicial o Born again','Speed baking I':'Desafío de velocidad; partida inicial o Born again','Speed baking II':'Desafío de velocidad; partida inicial o Born again','Speed baking III':'Desafío de velocidad; partida inicial o Born again','God complex':'Cambio temporal de nombre si la API está disponible','Third-party':'Requiere reconocimiento de add-on por el juego; no forzado','Cheated cookies taste awful':'Excluido: requiere trampas','Gaseous assets':'Seguimiento de beneficio; mercado especulativo desactivado','In her likeness':'Pendiente: personalización nativa del clon','When the cookies ascend just right':'Actúa si se observa el total exacto; no garantiza alcanzarlo'};return allAchievements().filter(a=>a.pool==='shadow').map(a=>({name:a.name,won:!!a.won,note:notes[a.name]||'Sin estrategia específica'}));}
+function renderShadow(){const rows=shadowRows();$('cbShadowStatus').textContent=rows.filter(a=>a.won).length+'/'+rows.length+' conseguidos\n'+shadowStatus+(!shadowEligible()?'\nPara desafíos: selecciona Born again en una ascensión.':'');$('cbShadowList').textContent=rows.map(a=>(a.won?'✓ ':'· ')+a.name+'\n  '+a.note).join('\n');$('cbShadowEvents').textContent=shadowMem.events.slice(-15).reverse().map(e=>new Date(e.t).toLocaleString()+' · '+e.message).join('\n')||'Sin eventos detectados';}
+loop('Panel logros turbios',2000,renderShadow);renderShadow();$('cbShadowCopy').onclick=async()=>{try{await navigator.clipboard.writeText(JSON.stringify({version:'9.5',goal:shadowGoal(),rows:shadowRows(),events:shadowMem.events},null,2));$('cbShadowCopy').textContent='Informe copiado';}catch(e){window.CBDiagnostics?.record('Copiar logros turbios',e);$('cbShadowCopy').textContent='No se pudo copiar';}};
+
+
+const obsPanel=document.createElement('details');obsPanel.id='cbObservatory';
+obsPanel.innerHTML='<summary>📊 Observatorio · 9.7</summary><p>Predicción a producción constante, sin compras ni azar.</p><label>Objetivo de galletas en banco <input id="cbObsTarget" type="number" min="1" step="any" style="width:115px" placeholder="Automático"></label><pre id="cbObsForecast"></pre><div id="cbObsGraph"></div><details><summary>Simulación de políticas</summary><button id="cbObsSim">Comparar estrategias</button><pre id="cbObsSimText"></pre><small>Modelo aproximado de edificios; no ejecuta compras. No incluye mejoras, logros ni eventos aleatorios.</small></details><details><summary>Pruebas A/B reales</summary><label>Comparaciones por pares <input id="cbObsAB" type="checkbox"></label><pre id="cbObsABText"></pre><small>Orden aleatorio, misma etapa, dos ventanas consecutivas. Las diferencias no prueban causalidad.</small></details><details><summary>Autodiagnóstico por módulo</summary><pre id="cbObsHealth"></pre><small>Tras tres fallos consecutivos, pausa solo el módulo; prueba de recuperación automática con espera creciente.</small></details><details><summary>Novedades de la versión</summary><p>9.7: previsiones, gráfico de CPS base, comparación simulada, pares A/B, detección de estancamiento, aislamiento temporal de errores y mascota reactiva. El gestor 10.0 sigue requiriendo instalación autorizada.</p><p>9.6.1: compatibilidad del catálogo de mejoras con listas y objetos.</p><button id="cbObsExport">Exportar observatorio</button></details>';
+$('body').prepend(obsPanel);
+$('cbObsTarget').value=obs.target>0?obs.target:'';
+$('cbObsTarget').onchange=e=>{const n=Number(e.target.value);obs.target=Number.isFinite(n)&&n>0?n:0;obsSave();};
+$('cbObsAB').checked=obs.ab!==false;$('cbObsAB').onchange=e=>{obs.ab=e.target.checked;obsAbort();aiTrial=null;obsSave();};
+$('cbObsSim').onclick=()=>safe('Simulación manual',()=>{obsCompare();obsRender();});
+$('cbObsExport').onclick=()=>safe('Exportar observatorio',()=>{const u=URL.createObjectURL(new Blob([JSON.stringify({version:'9.7',...obs,simulation:obsSimulation,health:[...moduleHealth]},null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=u;a.download='CookieBot-observatorio.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);});
+function obsRender(){
+ if(!obsPanel.open)return;
+ const cash=Math.max(0,Number(G.cookies)||0),rate=Math.max(0,Number(G.unbuffedCps??G.cookiesPs)||0),target=obs.target>0?obs.target:Math.max(100,Math.pow(10,Math.floor(Math.log10(Math.max(1,cash)))+1));const eta=obsForecast(cash,rate,target);
+ $('cbObsForecast').textContent='Banco: '+ascFmt(cash)+' / '+ascFmt(target)+'\nCPS base: '+ascFmt(rate)+'\nTiempo estimado: '+(eta===null||!Number.isFinite(eta)?'No estimable':eta===0?'Objetivo alcanzado':ascFmt(eta/60)+' min')+'\nEstancamientos detectados: '+obs.stalls.length+(obsReplan?' · nueva comparación pendiente':'');
+ const data=obs.samples.filter(p=>p.stage===stage&&p.resets===(G.resets||0)&&p.prestige===(G.prestige||0)).slice(-60);
+ const graph=$('cbObsGraph');graph.replaceChildren();const label=document.createElement('small');label.textContent=data.length<2?'El gráfico necesita dos muestras de un minuto.':'CPS base · últimas '+data.length+' muestras activas (escala lineal)';graph.append(label);
+ if(data.length>=2){const max=Math.max(1,...data.map(p=>p.cps));const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');svg.setAttribute('viewBox','0 0 280 96');svg.setAttribute('width','100%');svg.setAttribute('role','img');svg.setAttribute('aria-label','Gráfico de CPS base');const line=document.createElementNS(svg.namespaceURI,'polyline');line.setAttribute('points',data.map((p,i)=>(i*280/(data.length-1))+','+(90-80*p.cps/max)).join(' '));line.setAttribute('fill','none');line.setAttribute('stroke','#a78bfa');line.setAttribute('stroke-width','2');svg.append(line);graph.append(svg);}
+ $('cbObsSimText').textContent=obsSimulation.length?(new Date(obsSimulationAt).toLocaleTimeString()+' · saldo final estimado\n'+obsSimulation.map(x=>x.name+': '+ascFmt(x.score)).join('\n')):'Pulsa Comparar estrategias para simular sin comprar.';
+ const groups=new Map();for(const p of obs.pairs.filter(p=>p.stage===stage)){const key=p.a+'|'+p.b;const g=groups.get(key)||{a:p.aName,b:p.bName,n:0,sum:0};g.n++;g.sum+=p.difference;groups.set(key,g);}
+ $('cbObsABText').textContent='Pares completos: '+obs.pairs.length+(obsPair?' · ventana '+(obsPair.index+1)+'/2':'')+'\n'+([...groups.values()].map(g=>g.a+' / '+g.b+' · n='+g.n+' · B−A '+(g.sum/g.n).toFixed(3)+(g.n<5?' (muestra pequeña)':'')).join('\n')||'Sin pares completos en esta etapa.');
+ $('cbObsHealth').textContent=[...moduleHealth].map(([name,r])=>name+' · '+r.total+' fallos · '+(r.until>Date.now()?'en pausa '+Math.ceil((r.until-Date.now())/1000)+' s':r.streak?'pendiente de recuperación':'recuperado')+(r.message?'\n'+r.message:'')).join('\n')||'Sin fallos desde el arranque.';
+}
+timers.push(setInterval(()=>safe('Panel observatorio',obsRender),5000));
+
+// Copy/paste updates: data only, no eval or executable source.
+const updateBox=document.createElement('details');updateBox.id='cbUpdates';
+updateBox.innerHTML=`<summary>Gestor de políticas · 9.4</summary><p>Pega una política JSON. Se incorpora como candidata de aprendizaje; no sustituye automáticamente a la ganadora.</p><textarea id="cbUpdateText" rows="7" style="width:100%;background:#10121b;color:#eee;border:1px solid #51536d;border-radius:6px;padding:6px;resize:vertical" placeholder='{"schema":1,"stage":"Inicio","name":"Nueva estrategia","h":1.2,"achievement":0.2,"wait":60}'></textarea><button id="cbUpdateApply">Validar y añadir</button> <button id="cbUpdateUndo">Retirar última actualización</button><pre id="cbUpdateStatus" style="white-space:pre-wrap"></pre>`;
+$('body').append(updateBox);
+const updateStatus=$('cbUpdateStatus');
+function updateMessage(msg){updateStatus.textContent=msg;}
+function parseUpdate(raw){if(raw.length>4000)throw Error('Texto demasiado largo');const p=JSON.parse(raw);const keys=['schema','stage','name','h','achievement','wait'];if(!p||typeof p!=='object'||Array.isArray(p)||Object.keys(p).length!==keys.length||!keys.every(k=>Object.hasOwn(p,k)))throw Error('Formato JSON no válido');if(p.schema!==1||!['Inicio','Desarrollo','Avanzada','Endgame'].includes(p.stage)||typeof p.name!=='string'||!p.name.trim()||p.name.length>60||!validPolicy(p))throw Error('Etapa, nombre o parámetros fuera de los límites');return p;}
+function updatePersist(){localStorage.setItem(evoKey,JSON.stringify(evo));}
+$('cbUpdateApply').onclick=()=>{try{const p=parseUpdate($('cbUpdateText').value),pop=population(p.stage);if(pop.rows.length>=10)throw Error('Población llena; retira una actualización anterior o espera a la evolución');if(pop.rows.some(x=>x.h===p.h&&x.achievement===p.achievement&&x.wait===p.wait))throw Error('Ya existe una política con esos parámetros');const before=JSON.stringify(evo);const id=pop.next++;pop.rows.push({id,name:p.name.trim(),h:p.h,achievement:p.achievement,wait:p.wait,n:0,mean:0});(evo.updates||=[]).push({stage:p.stage,id,name:p.name.trim(),t:Date.now()});try{updatePersist();}catch(e){evo=JSON.parse(before);throw e;}decision('Actualización manual: candidata '+p.name+' · '+p.stage);updateMessage('Añadida y guardada: '+p.name+' · '+p.stage+'. Pendiente de evaluación.');}catch(e){updateMessage('No instalada: '+e.message);}};
+$('cbUpdateUndo').onclick=()=>{try{const u=evo.updates?.at(-1);if(!u)throw Error('No hay actualizaciones manuales');const pop=population(u.stage);if(review.champions[u.stage]===u.id||review.rollback[u.stage]?.current===u.id||review.rollback[u.stage]?.previous===u.id)throw Error('Política protegida por la revisión estratégica');const before=JSON.stringify(evo);pop.rows=pop.rows.filter(x=>x.id!==u.id);evo.updates.pop();try{updatePersist();}catch(e){evo=JSON.parse(before);throw e;}if(stage===u.stage&&evoId===u.id){evoId=pop.rows[0].id;aiTrial=null;}decision('Actualización retirada: '+u.name);updateMessage('Retirada: '+u.name+'. Historial de pruebas conservado.');}catch(e){updateMessage('No retirada: '+e.message);}};
+updateMessage(evo.updates?.length?'Última actualización: '+evo.updates.at(-1).name:'Sin actualizaciones manuales.');
+
+$('pause').onclick=()=>{running=!running;ascClock=Date.now();reviewClock=Date.now();obsClock=Date.now();obsAbort();saveReview();obsSave();aiTrial=null;$('pause').textContent=running?'Pausar':'Reanudar';};$('fold').onclick=()=>{$('body').hidden=!$('body').hidden;};$('reset').onclick=()=>{window.CookieBot.stop();};$('close').onclick=()=>window.CookieBot.stop();timers.push(setInterval(()=>{$('stats').textContent=`${running?'● Activo':'○ Pausado'} · ${stats.clicks.toLocaleString()} clics · ${stats.purchases} compras · ${stats.shimmers} eventos · ${strategy} · IA: ${activePolicy().name} (${population(stage).rows.reduce((n,r)=>n+r.n,0)} evaluaciones) · ${plan} · Logros: ${catalog.won}/${catalog.total} · Secretos: ${catalog.shadowWon}/${catalog.shadow} · Jardín: ${gardenGoal||'Pendiente'} · Objetivo: ${achievementTarget} · RNG: ${telemetry.events} eventos registrados · recompensa directa media ${Math.round(telemetry.rewards/Math.max(1,telemetry.events)).toLocaleString()}`;$('logs').textContent=logs.join('\n');$('latest').textContent=focus+' · '+(decisions[0]?.s||'Analizando partida');$('decisions').textContent=decisions.slice(0,40).map(d=>new Date(d.t).toLocaleString()+' · '+d.s).join('\n');},500));window.CookieBot={config:c,stats,telemetry,ai:{memory:aiMemory,policy:()=>activePolicy().name,review:()=>JSON.parse(JSON.stringify(review)),ascensions:()=>JSON.parse(JSON.stringify(ascMem))},backup:()=>backup('Manual'),pending:()=>allAchievements().filter(a=>!a.won).map(a=>({name:a.name,desc:a.desc,pool:a.pool})),stop(){obsSave();shadowSave();ascSave();saveReview();rngSave();timers.forEach(clearInterval);host.remove();running=false;}};decision('Piloto automático iniciado');})();
+
+;
+(()=>{
+const host=[...document.body.children].find(e=>e.shadowRoot?.querySelector('#fold')&&e.shadowRoot?.querySelector('#stats'));
+if(!host){console.warn('Abre CookieBot Pro primero.');return;}
+const r=host.shadowRoot,m=r.querySelector('main'),h=r.querySelector('header');
+if(r.querySelector('#cbLayout'))return;
+let c={x:Math.max(0,innerWidth-380),y:65,w:365,height:Math.min(650,innerHeight-85),scale:1,opacity:100,fold:false};
+try{Object.assign(c,JSON.parse(localStorage.getItem('cb-layout-v2')||'{}'));}catch{}
+const save=()=>{try{localStorage.setItem('cb-layout-v2',JSON.stringify(c));}catch{}};
+const style=document.createElement('style');style.textContent=`main{display:flex;flex-direction:column;min-width:0;min-height:0}header{cursor:move;touch-action:none;flex-shrink:0;padding:10px}header strong{font-size:14px}section{flex:1;min-height:0;max-height:none;overflow:auto}footer{flex-shrink:0}#cbLayout{padding:8px;background:#222438;flex-shrink:0}#cbLayout label{margin:4px 0}#cbGrip{height:16px;cursor:nwse-resize;text-align:right;padding-right:6px;touch-action:none;color:#b5a0ef;flex-shrink:0}#cbMini{border:1px solid #77718f;background:#222438;color:#eee;padding:8px 12px;cursor:grab;touch-action:none;white-space:nowrap} [hidden]{display:none!important}`;r.append(style);
+const settings=document.createElement('details');settings.id='cbLayout';settings.innerHTML='<summary>Ajustes del panel</summary><label>Escala <span id="cbScaleText"></span><input id="cbScale" type="range" min="60" max="140" step="5"></label><label>Opacidad <span id="cbOpacityText"></span><input id="cbOpacity" type="range" min="35" max="100" step="5"></label><button id="cbReset">Restablecer posición y tamaño</button>';h.after(settings);
+const grip=document.createElement('div');grip.id='cbGrip';grip.textContent='◢';m.append(grip);
+const mini=document.createElement('button');mini.id='cbMini';mini.textContent='🍪 CookieBot · Abrir';r.append(mini);
+const $=id=>r.getElementById(id);
+function apply(){c.scale=Math.max(.6,Math.min(1.4,c.scale));c.w=Math.max(220,Math.min(c.w,innerWidth/c.scale));c.height=Math.max(180,Math.min(c.height,innerHeight/c.scale));const w=c.fold?mini.offsetWidth||160:c.w, ht=c.fold?36:c.height;c.x=Math.max(0,Math.min(c.x,Math.max(0,innerWidth-w*c.scale)));c.y=Math.max(0,Math.min(c.y,Math.max(0,innerHeight-ht*c.scale)));Object.assign(host.style,{left:c.x+'px',top:c.y+'px',right:'auto',bottom:'auto',transform:`scale(${c.scale})`,transformOrigin:'top left',opacity:c.opacity/100});Object.assign(m.style,{width:c.w+'px',height:c.height+'px'});m.hidden=c.fold;mini.hidden=!c.fold;$('body').hidden=false;$('cbScale').value=c.scale*100;$('cbOpacity').value=c.opacity;$('cbScaleText').textContent=Math.round(c.scale*100)+'%';$('cbOpacityText').textContent=c.opacity+'%';}
+function drag(el,resize=false){el.addEventListener('pointerdown',e=>{if(e.button!==0||(!resize&&el===h&&e.target.closest('button,input,select')))return;const x=e.clientX,y=e.clientY,old={...c};let moved=false;el.setPointerCapture(e.pointerId);const move=v=>{const dx=v.clientX-x,dy=v.clientY-y;if(Math.abs(dx)+Math.abs(dy)>4)moved=true;if(!moved)return;if(resize){c.w=old.w+dx/c.scale;c.height=old.height+dy/c.scale;}else{c.x=old.x+dx;c.y=old.y+dy;}apply();};const end=()=>{el.removeEventListener('pointermove',move);el.removeEventListener('pointerup',end);el.removeEventListener('pointercancel',end);if(el===mini&&moved){mini.addEventListener('click',v=>v.stopImmediatePropagation(),{capture:true,once:true});setTimeout(()=>{},0);}save();};el.addEventListener('pointermove',move);el.addEventListener('pointerup',end);el.addEventListener('pointercancel',end);});}
+drag(h);drag(grip,true);drag(mini);
+$('fold').onclick=()=>{c.fold=true;apply();save();};mini.onclick=()=>{c.fold=false;apply();save();};
+$('cbScale').oninput=e=>{c.scale=Number(e.target.value)/100;apply();save();};$('cbOpacity').oninput=e=>{c.opacity=Number(e.target.value);apply();save();};$('cbReset').onclick=()=>{Object.assign(c,{x:Math.max(0,innerWidth-380),y:65,w:365,height:Math.min(650,innerHeight-85),scale:1,opacity:100,fold:false});apply();save();};
+const onResize=()=>{if(!host.isConnected){window.removeEventListener('resize',onResize);return;}apply();save();};window.addEventListener('resize',onResize);apply();console.log('CookieBot: panel adaptable activado.');
+})();
+
+
+// Mascota decorativa: no interviene en la partida ni en el aprendizaje.
+(()=>{
+  const bot=window.CookieBot;
+  const host=[...document.body.children].find(e=>e.shadowRoot?.querySelector('#fold')&&e.shadowRoot?.querySelector('#stats'));
+  const body=host?.shadowRoot?.querySelector('#body');
+  if(!bot||!body||document.getElementById('cb-cookie-pet'))return;
+  const key='cb-cookie-pet-v1', size=68;
+  let pref={x:Math.max(0,innerWidth/2-34),y:Math.max(0,innerHeight-105),visible:true};
+  try{const p=JSON.parse(localStorage.getItem(key)||'null');if(p&&Number.isFinite(p.x)&&Number.isFinite(p.y)){pref.x=p.x;pref.y=p.y;pref.visible=p.visible!==false;}}catch{}
+  const save=()=>{try{localStorage.setItem(key,JSON.stringify(pref));}catch{}};
+  const ctrl=new AbortController(),opts={signal:ctrl.signal};
+  const pet=document.createElement('button');pet.id='cb-cookie-pet';pet.type='button';pet.title='Arrastra a la mascota o usa las flechas del teclado';
+  pet.setAttribute('aria-label','Mascota galleta. Arrastra o usa las flechas para moverla.');
+  Object.assign(pet.style,{position:'fixed',width:size+'px',height:size+'px',padding:'0',border:'0',borderRadius:'50%',background:'transparent',cursor:'grab',touchAction:'none',userSelect:'none',zIndex:'2147483646',filter:'drop-shadow(0 3px 4px #0008)'});
+  const art=document.createElement('span');art.textContent='🍪';art.setAttribute('aria-hidden','true');Object.assign(art.style,{fontSize:'54px',lineHeight:size+'px',display:'block',pointerEvents:'none'});
+  const face=document.createElement('span');face.textContent='•ᴗ•';face.setAttribute('aria-hidden','true');Object.assign(face.style,{position:'absolute',left:'50%',top:'55%',transform:'translate(-50%,-50%)',color:'#342012',font:'bold 18px system-ui',textShadow:'0 0 2px #ffe6af',pointerEvents:'none'});
+  pet.append(art,face);document.body.append(pet);
+  const toggle=document.createElement('button');toggle.type='button';body.append(toggle);
+  function draw(){pref.x=Math.max(0,Math.min(pref.x,Math.max(0,innerWidth-size)));pref.y=Math.max(0,Math.min(pref.y,Math.max(0,innerHeight-size)));pet.style.left=pref.x+'px';pet.style.top=pref.y+'px';pet.style.display=pref.visible?'block':'none';toggle.textContent=pref.visible?'Ocultar mascota 🍪':'Mostrar mascota 🍪';toggle.setAttribute('aria-pressed',String(pref.visible));}
+  let drag=null;
+  pet.addEventListener('pointerdown',e=>{if(e.button!==0||drag)return;e.preventDefault();e.stopPropagation();pet.focus({preventScroll:true});drag={id:e.pointerId,dx:e.clientX-pref.x,dy:e.clientY-pref.y};pet.setPointerCapture(e.pointerId);pet.style.cursor='grabbing';},opts);
+  pet.addEventListener('pointermove',e=>{if(drag?.id!==e.pointerId)return;pref.x=e.clientX-drag.dx;pref.y=e.clientY-drag.dy;draw();},opts);
+  function end(e){if(drag?.id!==e.pointerId)return;drag=null;pet.style.cursor='grab';save();}
+  ['pointerup','pointercancel','lostpointercapture'].forEach(n=>pet.addEventListener(n,end,opts));
+  pet.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();},opts);
+  pet.addEventListener('keydown',e=>{const d={ArrowLeft:[-12,0],ArrowRight:[12,0],ArrowUp:[0,-12],ArrowDown:[0,12]}[e.key];if(!d)return;e.preventDefault();e.stopPropagation();pref.x+=d[0];pref.y+=d[1];draw();save();},opts);
+  toggle.addEventListener('click',()=>{pref.visible=!pref.visible;draw();save();},opts);
+  window.addEventListener('resize',()=>{draw();save();},opts);
+
+  const bubble=document.createElement('span');bubble.setAttribute('aria-hidden','true');Object.assign(bubble.style,{position:'absolute',bottom:'64px',left:'50%',transform:'translateX(-50%)',background:'#222438',color:'white',borderRadius:'8px',padding:'4px 8px',font:'12px system-ui',whiteSpace:'nowrap',pointerEvents:'none',display:'none'});pet.append(bubble);
+  let lastWon=Number(Game.AchievementsOwned)||0,lastReset=Number(Game.resets)||0,lastGolden=bot.stats.golden||0,lastAsc=!!Game.OnAscend,reactionUntil=0;
+  function react(msg,expression){bubble.textContent=msg;bubble.style.display='block';face.textContent=expression;reactionUntil=Date.now()+4500;}
+  const reactionTimer=setInterval(()=>{const won=Number(Game.AchievementsOwned)||0,reset=Number(Game.resets)||0,gold=bot.stats.golden||0,on=!!Game.OnAscend;
+   if(reset>lastReset||on&&!lastAsc)react('¡Ascensión!','★ᴗ★');else if(won>lastWon)react('¡Nuevo logro!','^ᴗ^');else if(gold>lastGolden)react('¡Galleta dorada!','★ᴗ★');else if(Date.now()>reactionUntil){bubble.style.display='none';face.textContent='•ᴗ•';}
+   lastWon=won;lastReset=reset;lastGolden=gold;lastAsc=on;
+  },1000);
+
+  const originalStop=bot.stop;bot.stop=function(...args){try{return originalStop.apply(this,args);}finally{clearInterval(reactionTimer);ctrl.abort();pet.remove();toggle.remove();}};
+  draw();
+})();
+
+}catch(e){window.CBDiagnostics?.record("Inicio",e);throw e;}})();
