@@ -145,7 +145,7 @@ function veilActive(){return veilProtected(G.Has?.('Shimmering veil'),G.Has?.('S
 function autoClickAllowed(){return c.click&&!veilActive()&&!shadowNoClick();}
 function pendingGolden(){return !veilActive()&&G.shimmers.some(s=>s.type==='golden');}
 loop('Clics',100,()=>{if(autoClickAllowed()&&!blocked()){for(let i=0,n=Math.floor(c.rate/10)+(Math.random()<c.rate%10/10?1:0);i<n;i++){G.ClickCookie();stats.clicks++;}}});
-loop('Galletas',250,()=>{if(c.golden&&!blocked()&&!veilActive()){const hold=shadowGoldenHold();for(const s of [...G.shimmers]){if(!['golden','reindeer'].includes(s.type)||s.force==='wrath'||(s.type==='golden'&&hold))continue;const before=G.cookies, prior=new Set(Object.keys(G.buffs||{})); s.pop();recordRng(s,prior,before);stats.shimmers++;if(s.type==='golden')stats.golden++;telemetry.events++;telemetry.rewards+=Math.max(0,G.cookies-before);}}});
+loop('Galletas',250,()=>{if(c.golden&&!blocked()&&!veilActive()){const hold=shadowGoldenHold();for(const s of [...G.shimmers]){if(!['golden','reindeer'].includes(s.type)||(s.force==='wrath'&&!(completionMode()&&c.autoStrategy&&completion2State.season?.id==='easter'))||(s.type==='golden'&&hold))continue;const before=G.cookies, prior=new Set(Object.keys(G.buffs||{})); s.pop();recordRng(s,prior,before);stats.shimmers++;if(s.type==='golden')stats.golden++;telemetry.events++;telemetry.rewards+=Math.max(0,G.cookies-before);}}});
 // Forecast purchases over a configurable horizon; only simulate building quantity, never buy during evaluation.
 let plan='Calculando...', lastPlan=0, purchaseTurn='building', turboBuildings=0,turboUpgrades=0;
 const telemetry={events:0, rewards:0, history:[], started:Date.now()};
@@ -195,9 +195,12 @@ loop('Compras',40,()=>{
  if(/clicking|mouse/.test(d)&&/twice|double/.test(d))delta=Math.max(delta,(G.computedMouseCps||0)*Math.min(c.rate,G.fps||30));
  if(!delta)delta=income*0.005;
  options.push({name:u.name,price,delta,buy:()=>{u.buy();return !!u.bought;}});}
- const achievement=completionMode()&&c.build?completionBuildingChoice(completionAchievementRows(),cash):null;
+ const goal=completionMode()&&c.autoStrategy&&c.build?completion2State.building:null;
+  if(goal&&goal.cost>cash&&goal.eta<=120){plan='Ahorrando para logro: '+goal.name+' '+goal.target+' · '+ascFmt(goal.cost)+' galletas';return;}
+  const achievement=completionMode()&&c.build?completionBuildingChoice(completionAchievementRows(),cash):null;
  const achievementOption=achievement?options.find(o=>o.building===achievement.b.id):null;
- const best=achievementOption&&purchaseTurn==='building'?achievementOption:balancedTurboPurchase(options,cash,horizon,purchaseTurn);
+ const goalOption=goal?options.find(o=>o.building===goal.id):null;
+  const best=goalOption||(achievementOption&&purchaseTurn==='building'?achievementOption:balancedTurboPurchase(options,cash,horizon,purchaseTurn));
  if(!best){plan='Ahorrando · saldo inversión '+ascFmt(cash)+' · reserva jardín '+ascFmt(Math.max(0,baseBudget()-cash));return;}
  plan=best.name+' · compra inmediata · retorno '+Math.ceil(best.price/best.delta)+' s';
  // Recheck budget immediately before every native purchase. Never spend a reserved balance.
@@ -205,7 +208,7 @@ loop('Compras',40,()=>{
 
 });
 loop('Telemetría',60000,()=>{telemetry.history.push({t:Date.now(),cps:G.cookiesPs,earned:G.cookiesEarned,prestige:G.prestige,assisted:manualAssisted()});telemetry.history=telemetry.history.slice(-10080);localStorage.setItem('cb-adaptive-telemetry',JSON.stringify(telemetry));});
-loop('Recursos',5000,()=>{if(G.OnAscend)return;if(c.lumps&&G.canLumps?.()&&Date.now()-G.lumpT>=G.lumpRipeAge)G.clickLump();if(c.wrinklers){const a=G.wrinklers.filter(w=>w.phase===2);if(a.length>=G.getWrinklersMax()){const w=a.filter(w=>w.type===0&&w.sucked>=G.cookiesPs*c.wrinkle*60).sort((a,b)=>b.sucked-a.sucked)[0];if(w)w.hp=0;}}if(false&&c.level&&G.lumps>c.levelReserve){const b=G.ObjectsById.filter(b=>b.amount>0&&G.lumps-(b.level+1)>=c.levelReserve).sort((a,b)=>a.level-b.level)[0];b?.levelUp?.();}});
+loop('Recursos',5000,()=>{if(G.OnAscend)return;if(c.lumps&&G.canLumps?.()&&Date.now()-G.lumpT>=G.lumpRipeAge)G.clickLump();if(c.wrinklers&&completionMode()&&c.autoStrategy){completion2Wrinkler();}else if(c.wrinklers){const a=G.wrinklers.filter(w=>w.phase===2);if(a.length>=G.getWrinklersMax()){const w=a.filter(w=>w.type===0&&w.sucked>=G.cookiesPs*c.wrinkle*60).sort((a,b)=>b.sucked-a.sucked)[0];if(w)w.hp=0;}}if(false&&c.level&&G.lumps>c.levelReserve){const b=G.ObjectsById.filter(b=>b.amount>0&&G.lumps-(b.level+1)>=c.levelReserve).sort((a,b)=>a.level-b.level)[0];b?.levelUp?.();}});
 // 9.4: bounded celestial planning and recovery feedback. No game-state mutation in simulations.
 const ascKey='cb94-celestial-v1';
 const ascControlKey='cb-ascension-control-v1';
@@ -458,7 +461,7 @@ function ascEstimate(now,p,target){
   const graph=p.graph||celestialGraph(true),available=ascNum(G.heavenlyChips)+gain;
   const current=completionCelestial(graph,available,celestialClosure);
   const future=extra>0?completionCelestial(graph,available+extra,celestialClosure):current;
-  const near=c.build?completionAchievementRows().filter(x=>x.cost<=budget()&&x.count>0).length:0;
+  const near=c.build?completionAchievementRows().filter(x=>x.cost<=budget()&&x.count>0).length+(c.autoStrategy&&completion2State.building?.eta>0?1:0):0;
   completionForecast={rate:income,extra,target:current.next?Math.max(0,current.cost+current.next.price-ascNum(G.heavenlyChips)):0,next:current.next?.name||'',nextId:graph.nodes.get(current.next?.name)?.id??-1,routeCount:current.route.length};
   state=completionAscension({elapsed,minimum:ascControl.minimum,gain,cash:ascNum(G.heavenlyChips),routeCount:current.route.length,futureCount:future.route.length,recovery,nearAchievements:near,extraGain:extra});
   if(ascControl.target>0&&gain<ascControl.target)state={ready:false,reason:1};
@@ -482,11 +485,12 @@ loop('Ascensión inteligente 9.4',500,()=>{
  const reasons=completionMode()?['Datos insuficientes','Ahorrando para una mejora celestial real','Estabilizando producción','Ruta celestial disponible','Esperando más mejoras con la producción actual','Terminando logros asequibles']:['Datos insuficientes','Acumulando prestigio','Estabilización breve de la partida','Ascensión rentable según objetivos','Esperando ruta celestial cercana','Acumulando para una mejora importante'];
  ascStatus='Objetivo: +'+ascFmt(target)+' prestigio; disponible: +'+ascFmt(G.ascendMeterLevel)+'\n'+(guard||reasons[ascTimingState.reason])+' · '+ascFmt(ascTimingState.elapsed)+' min de partida'+(ascTimingState.wait>0&&Number.isFinite(ascTimingState.wait)?' · espera estimada '+ascFmt(ascTimingState.wait)+' min':'');
  if(!guard&&ascTimingState.ready&&(!completionMode()||c.prestige&&p.chosen.route.length>0)){
-  if(ascMem.pending?.started)finishRecovery(ascMem.pending,false);backup('Antes de ascender · 9.4');ascMem.pending={t:now,resets:G.resets||0,prestige:G.prestige||0,beforeCps:Math.max(1,ascNum(G.unbuffedCps||G.cookiesPs)),earned:ascNum(G.ascendMeterLevel),active:0,bought:[],slots:[],target,planned:p.chosen.route.map(x=>x.name)};ascSave();lastAsc=now;decision('Ascensión inteligente: +'+ascFmt(G.ascendMeterLevel)+' prestigio');G.Ascend(1);
+  if(completionMode()&&c.autoStrategy&&completion2Wrinkler(true)){ascStatus='Recogiendo arrugadores antes de ascender';return;}
+   if(ascMem.pending?.started)finishRecovery(ascMem.pending,false);backup('Antes de ascender · 9.4');ascMem.pending={t:now,resets:G.resets||0,prestige:G.prestige||0,beforeCps:Math.max(1,ascNum(G.unbuffedCps||G.cookiesPs)),earned:ascNum(G.ascendMeterLevel),active:0,bought:[],slots:[],target,planned:p.chosen.route.map(x=>x.name)};ascSave();lastAsc=now;decision('Ascensión inteligente: +'+ascFmt(G.ascendMeterLevel)+' prestigio');G.Ascend(1);
  }
 });
 
-loop('Temporadas',1500,()=>{if(towerGoalActive()||blocked()||ultimateBusy()||shadowChallenge())return;if(c.santa&&G.santaLevel<14&&typeof G.UpgradeSanta==='function')G.UpgradeSanta();if(c.season&&G.season!==c.seasonName){const names={christmas:'A festive hat',halloween:'Ghostly biscuit',valentines:'Lovesick biscuit',easter:'Bunny biscuit',fools:'Fool\'s biscuit'};const name=c.seasonName==='christmas'?'Festive biscuit':names[c.seasonName];const u=G.Upgrades[name];if(u?.unlocked&&u.getPrice()<=budget())u.buy();}});
+loop('Temporadas',1500,()=>{const busy=completionMode()&&c.autoStrategy?completionComboProtected(Object.values(G.buffs||{}),G.fps||30,pendingGolden(),false):ultimateBusy();if(towerGoalActive()||blocked()||busy||shadowChallenge())return;if(c.santa&&G.santaLevel<14&&typeof G.UpgradeSanta==='function')G.UpgradeSanta();if(c.season&&(!completionMode()||!c.autoStrategy||completion2State.season&&!veilActive())&&G.season!==c.seasonName){const names={christmas:'A festive hat',halloween:'Ghostly biscuit',valentines:'Lovesick biscuit',easter:'Bunny biscuit',fools:'Fool\'s biscuit'};const name=c.seasonName==='christmas'?'Festive biscuit':names[c.seasonName];const u=G.Upgrades[name];if(u?.unlocked&&u.getPrice()<=budget())u.buy();}});
 // BEGIN DRAGON PURE
 function dragonRequirements(level,max,ids){
  if(level<5||level>=max)return [];
@@ -802,6 +806,70 @@ loop('Panteón 10.2.1',5000,()=>{
  }
 });
 
+// BEGIN COMPLETION 2 PURE
+function completion2Rank(rows,cash,rate){
+ return rows.filter(x=>Number.isFinite(x.cost)&&x.cost>=0&&x.count>0).map(x=>({...x,eta:Math.max(0,x.cost-cash)/Math.max(1,rate),score:x.count/(1+Math.max(0,x.cost-cash)/Math.max(1,rate)/60)})).filter(x=>x.eta<=120).sort((a,b)=>b.score-a.score||a.cost-b.cost)[0]||null;
+}
+function completion2Season(rows,current){
+ const pending=rows.filter(x=>x.total>0&&x.missing>0&&x.available);
+ return pending.find(x=>x.id===current)||pending[0]||null;
+}
+function completion2Pop(rows,max,collect,ascend,minimum){
+ const normal=rows.filter(x=>x.phase===2&&x.type===0&&x.hp>0);
+ if(ascend||collect)return normal.slice().sort((a,b)=>b.sucked-a.sucked)[0]||null;
+ return rows.filter(x=>x.phase===2&&x.hp>0).length>=max?normal.filter(x=>x.sucked>=minimum).sort((a,b)=>b.sucked-a.sucked)[0]||null:null;
+}
+// END COMPLETION 2 PURE
+const completion2Seasons=[
+ ['christmas','Festive biscuit',['Christmas tree biscuits','Snowflake biscuits','Snowman biscuits','Holly biscuits','Candy cane biscuits','Bell biscuits','Present biscuits']],
+ ['valentines','Lovesick biscuit',['Pure heart biscuits','Ardent heart biscuits','Sour heart biscuits','Weeping heart biscuits','Golden heart biscuits','Eternal heart biscuits','Prism heart biscuits']],
+ ['halloween','Ghostly biscuit',['Skull cookies','Ghost cookies','Bat cookies','Slime cookies','Pumpkin cookies','Eyeball cookies','Spider cookies']],
+ ['easter','Bunny biscuit',['Chicken egg','Duck egg','Turkey egg','Quail egg','Robin egg','Ostrich egg','Cassowary egg','Salmon roe','Frogspawn','Shark egg','Turtle egg','Ant larva','Golden goose egg','Faberge egg','Wrinklerspawn','Cookie egg','Omelette','Chocolate egg','Century egg','"egg"']]
+];
+let completion2State={building:null,season:null,seasonRows:[],objective:'Evaluando objetivos',since:0},completion2LastPop=0,completion2ResearchAt=0,completion2Saving=null,completion2Cooldown=new Map();
+function completion2SeasonRows(){
+ return completion2Seasons.map(([id,trigger,names])=>{const upgrades=names.map(n=>G.Upgrades?.[n]).filter(Boolean),u=G.Upgrades?.[trigger];return {id,total:upgrades.length,missing:upgrades.filter(x=>!x.unlocked&&!x.bought).length,available:G.season===id||!!u?.unlocked};});
+}
+function completion2Refresh(){
+ if(!completionMode()||!c.autoStrategy||blocked()||towerGoalActive()||shadowChallenge()){completion2State.building=null;completion2State.season=null;completion2Saving=null;return;}
+ const cash=budget(),rate=effective(),rows=[];
+ if(c.build)for(const b of G.ObjectsById){
+  const thresholds=Object.values(b.tieredAchievs||{}).filter(a=>a&&!a.won).map(a=>G.Tiers?.[a.tier]?.achievUnlock).filter(n=>Number.isFinite(n)&&n>b.amount);
+  const count=thresholds.filter(n=>n<=b.amount+100).length,cost=bulkCost(b,100);
+  if(count)rows.push({id:b.id,name:b.name,count,cost,target:Math.min(...thresholds)});
+ }
+ const now=Date.now();
+ for(const [id,until] of completion2Cooldown)if(now>=until)completion2Cooldown.delete(id);
+ let building=completion2Rank(rows.filter(x=>!completion2Cooldown.has(x.id)||x.cost<=cash),cash,rate);
+ if(building&&building.eta>0){
+  if(completion2Saving?.id!==building.id)completion2Saving={id:building.id,until:now+120000};
+  if(now>=completion2Saving.until){completion2Cooldown.set(building.id,now+60000);completion2Saving=null;building=null;}
+ }else completion2Saving=null;
+ completion2State.building=building;
+ const seasonRows=completion2SeasonRows();completion2State.seasonRows=seasonRows;
+ completion2State.season=c.season?completion2Season(seasonRows,G.season):null;
+ if(completion2State.season)c.seasonName=completion2State.season.id;
+ const g=completion2State.season;
+ const objective=building?'Logro: '+building.name+' '+building.target+(building.eta>0?' · ahorrando':' · compra ×100'):g?'Temporada '+g.id+' · '+g.missing+' desbloqueos pendientes':completionForecast.next?'Árbol celestial: '+completionForecast.next:'Producción, niveles y minijuegos';
+ if(objective!==completion2State.objective){completion2State.objective=objective;completion2State.since=Date.now();decision('Ultimate 2.0 · '+objective);}
+}
+function completion2Research(){
+ if(!completionMode()||!c.autoStrategy||!c.upgrade||blocked()||towerGoalActive()||shadowChallenge()||clickCombo()||Date.now()-completion2ResearchAt<5000)return;
+ const names=['Bingo center/Research facility','Specialized chocolate chips','Designer cocoa beans','Ritual rolling pins','Underworld ovens','One mind','Exotic nuts','Communal brainsweep','Arcane sugar','Elder Pact'];
+ const needWrinklers=completion2State.season?.id==='halloween'||['Itchscratcher','Wrinklesquisher','Moistburster','Last Chance to See'].some(n=>G.Achievements?.[n]&&!G.Achievements[n].won);
+ if(!needWrinklers)return;
+ for(const n of names){const u=G.Upgrades?.[n];if(!u||u.bought||!u.unlocked||u.isVaulted?.()||!G.UpgradesInStore.includes(u)||typeof u.buy!=='function'||typeof u.getPrice!=='function'||u.getPrice()>budget())continue;
+  completion2ResearchAt=Date.now();u.buy();if(u.bought)decision('Investigación: '+n);else if(G.promptOn&&n==='One mind'&&typeof G.ConfirmPrompt==='function'){G.ConfirmPrompt();if(u.bought)decision('Investigación confirmada: '+n);}break;
+ }
+}
+function completion2Wrinkler(ascend=false){
+ if(!c.wrinklers||blocked()||towerGoalActive()||shadowChallenge()||(!ascend&&clickCombo())||!Array.isArray(G.wrinklers)||(!ascend&&Date.now()-completion2LastPop<5000))return false;
+ const collect=completion2State.season?.id==='halloween'&&G.season==='halloween'||['Itchscratcher','Wrinklesquisher','Moistburster'].some(n=>G.Achievements?.[n]&&!G.Achievements[n].won);
+ const w=completion2Pop(G.wrinklers,typeof G.getWrinklersMax==='function'?G.getWrinklersMax():10,collect,ascend,G.cookiesPs*c.wrinkle*60);
+ if(!w)return false;w.hp=0;completion2LastPop=Date.now();return true;
+}
+loop('Completion Engine 2.0',2000,()=>{completion2Refresh();completion2Research();});
+
 // Autonomous priorities and achievement tracking. Never grant achievements directly.
 let achievementCount=G.AchievementsOwned||0, achievementTarget='Progresión natural', lastSeasonChange=0;
 const stockHistory={};
@@ -827,13 +895,13 @@ loop('Piloto automático',10000,()=>{
  c.relativePrestige=advanced?10:20;c.ascMinutes=advanced?60:120;
  const seasons=['christmas','valentines','easter','halloween','fools'];
  if(!lastSeasonChange)lastSeasonChange=Date.now();
- if(Date.now()-lastSeasonChange>3600000){c.seasonName=seasons[(seasons.indexOf(c.seasonName)+1)%seasons.length];lastSeasonChange=Date.now();decision('Objetivo de temporada: '+c.seasonName);}
+ if(!completionMode()&&Date.now()-lastSeasonChange>3600000){c.seasonName=seasons[(seasons.indexOf(c.seasonName)+1)%seasons.length];lastSeasonChange=Date.now();decision('Objetivo de temporada: '+c.seasonName);}
  const m=mini('Bank');if(m?.goodsById){for(const g of m.goodsById){const a=stockHistory[g.id]||=[];a.push(g.val);if(a.length>360)a.shift();}const all=Object.values(stockHistory).filter(a=>a.length>12).flat().sort((a,b)=>a-b);if(all.length){c.stockLow=Math.max(1,all[Math.floor(all.length*.15)]);c.stockHigh=Math.max(c.stockLow+5,all[Math.floor(all.length*.85)]);}}
 });
 loop('Logros',2000,()=>{
  if(towerGoalActive()||blocked()||G.buyMode===-1||G.recalculateGains||ultimateBusy())return;
  const count=G.AchievementsOwned||0;if(count>achievementCount)log('Logros nuevos: +'+(count-achievementCount));achievementCount=count;
- if(completionMode()){achievementTarget=completionBuildingChoice(completionAchievementRows(),budget())?.b.name||'Logros, producción y mejoras';return;}
+ if(completionMode()){achievementTarget=c.autoStrategy?completion2State.objective:completionBuildingChoice(completionAchievementRows(),budget())?.b.name||'Logros, producción y mejoras';return;}
  const candidates=[];
  for(const b of G.ObjectsById){for(const a of Object.values(b.tieredAchievs||{})){if(!a||a.won||a.tier==null)continue;const n=G.Tiers?.[a.tier]?.achievUnlock;if(!Number.isFinite(n)||n<=b.amount||n-b.amount>10)continue;const cost=bulkCost(b,100);if(cost<=budget()*activePolicy().achievement)candidates.push({b,n,cost});}}
  candidates.sort((a,b)=>a.cost-b.cost);const next=candidates[0];
@@ -1173,6 +1241,9 @@ $('body').append(towerGoalPanel);
 function towerGoalRender(){const d=towerGoalSnapshot();$('cbTowerGoalStatus').textContent=d.active?'Ahorrando para la primera torre\nSaldo: '+ascFmt(d.cash)+' / '+ascFmt(d.price)+' galletas\n'+(d.price>0?Math.floor(100*Math.min(1,d.cash/d.price))+'%':'Precio pendiente')+'\nAl comprarla, volverá a la estrategia normal.':d.done?'Torre conseguida. Estrategia normal.':'Objetivo cancelado. Estrategia normal.';$('cbTowerCancel').disabled=!d.active;}
 $('cbTowerCancel').onclick=()=>{if(towerGoalActive()){towerGoalFinish('cancelled');towerGoalRender();}};
 towerGoalRender();timers.push(setInterval(()=>safe('Panel objetivo temporal',towerGoalRender),1000));
+const completion2Panel=document.createElement('details');completion2Panel.id='cbCompletion2';completion2Panel.open=true;completion2Panel.innerHTML='<summary>Ultimate 2.0 · Completion Engine</summary><pre id="cbCompletion2Status" style="white-space:pre-wrap"></pre>';$('body').append(completion2Panel);
+function completion2Render(){const a=allAchievements(),u=Object.values(G.UpgradesById||{}).filter(x=>x?.pool==='prestige'),f=mini('Farm'),plants=Object.values(f?.plants||{}),g=completion2State.building;$('cbCompletion2Status').textContent=(completionMode()&&c.autoStrategy?'FULL activo':'Piloto normal')+'\nObjetivo: '+completion2State.objective+'\nLogros: '+a.filter(x=>x.won).length+'/'+a.length+' · Celestiales: '+u.filter(x=>x.bought).length+'/'+u.length+'\nSemillas: '+plants.filter(x=>x.unlocked).length+'/'+plants.length+'\n'+completion2State.seasonRows.map(x=>x.id+': '+(x.total-x.missing)+'/'+x.total).join(' · ')+'\n'+(g?'Saldo: '+ascFmt(budget())+' / '+ascFmt(g.cost)+' · ETA '+Math.ceil(g.eta)+' s\n':'')+(veilActive()?'Velo protegido · eventos de clic bloqueados\n':'')+ascStatus;}
+timers.push(setInterval(()=>safe('Panel Completion 2.0',completion2Render),1000));
 const dqnPanel=document.createElement('details');dqnPanel.id='cbDqn';dqnPanel.open=true;
 dqnPanel.innerHTML='<summary>Deep Q-Network · 11.0</summary><p>Entrenamiento local experimental. La red selecciona una de tres políticas económicas; no decide ascensiones ni modifica las protecciones de los minijuegos.</p><label>Entrenar y usar DQN <input type="checkbox" id="cbDqnEnabled"></label><pre id="cbDqnStatus"></pre><pre id="cbDqnRewards"></pre><button type="button" id="cbDqnExport">Exportar memoria DQN</button>';
 $('body').append(dqnPanel);
@@ -1535,7 +1606,7 @@ const onResize=()=>{if(!host.isConnected){window.removeEventListener('resize',on
 
 /* BEGIN DASHBOARD PURE */
 function dashboardRoute(id){
- if(['stats','controls','decisionBox','cbQuickConnect','cbTowerGoal'].includes(id))return 'home';
+ if(['stats','controls','decisionBox','cbQuickConnect','cbTowerGoal','cbCompletion2'].includes(id))return 'home';
  if(['cbDqn','aiDetails','reviewDetails','cbObservatory','cbUpdates'].includes(id))return 'ai';
  if(['cbCelestial','cbShadow'].includes(id))return 'ascend';
  return 'system';
